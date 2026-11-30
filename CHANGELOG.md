@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/) and this project adheres to
  (or is loosely based on) Semantic Versioning.
 
+## [0.3.7-alpha] - 2026-11-30
+
+### Changed
+
+- CLI `clap` 4.6.7 → 4.6.9 (plus `clap_derive`).
+- IPC `interprocess` 2.4.8 → 2.4.9.
+- SSH stack `russh` 0.65.2 → 0.65.4 (drops transitive `generic-array` 1.4.5).
+- HTTP transitive via `reqwest`: `url` 2.5.8 → 2.5.9, `form_urlencoded` 1.2.2 → 1.2.3.
+
+### Security
+
+- `curve25519-dalek` 5.0.0 → 5.1.0 (RUSTSEC-2026-0620).
+- `url` 2.5.8 → 2.5.9 (RUSTSEC-2026-0592).
+- `heapless` 0.9.3 → 0.9.4 (resolves unsound advisories RUSTSEC-2026-0574
+  through RUSTSEC-2026-0582).
+- `chrono` (RUSTSEC-2026-0543, unmaintained) remains transitive via
+  `hadris-*`; ignored in `.cargo/audit.toml` and `.cargo/deny.toml` until a
+  chrono-free hadris release ships.
+
 ## [0.3.6-alpha] - 2026-11-16
 
 ### Changed

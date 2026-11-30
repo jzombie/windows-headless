@@ -19,3 +19,8 @@ allow = [
     "Unicode-DFS-2016",
     "Zlib",
 ]
+
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; transitive via hadris-common/hadris-fat/hadris-udf 2.5.0 only; russh-util no longer pulls chrono in 0.65.4" },
+]

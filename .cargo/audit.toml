@@ -1,4 +1,12 @@
-# No active advisory ignores. `cargo audit` and `cargo deny` are clean on the
-# current lockfile. If a new RUSTSEC appears with no fixed upstream, add a
-# targeted ignore here (and in `.cargo/deny.toml`) with a reason and a
-# tracking link, and keep the two files in sync.
+# chrono is unmaintained (RUSTSEC-2026-0543); all versions affected, no safe
+# upgrade available. It reaches us only transitively via hadris 2.5.0:
+#   - hadris-common / hadris-fat / hadris-udf
+# russh-util no longer pulls chrono as of russh 0.65.3 (see russh#832);
+# our lockfile resolves russh to 0.65.4, so it is not an active path.
+# Track removal in hadris before lifting this ignore:
+#   - chrono archival: https://github.com/chronotope/chrono/issues/1768
+#   - hadris tracking: https://github.com/hxyulin/hadris/issues?q=chrono
+#   - russh removal (done): https://github.com/Eugeny/russh/issues/832
+[advisories]
+# cargo-audit accepts only advisory ID strings here; reason is documented above.
+ignore = ["RUSTSEC-2026-0543"]
