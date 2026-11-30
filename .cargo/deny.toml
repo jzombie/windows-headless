@@ -19,3 +19,8 @@ allow = [
     "Unicode-DFS-2016",
     "Zlib",
 ]
+
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0543", # chrono unmaintained; transitive via hadris/russh, no safe upgrade
+]
