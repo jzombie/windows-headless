@@ -110,6 +110,8 @@ impl TestRecord {
 
     /// Append one line to [`TestRecord::LOG`] in the current directory
     /// (repo root in practice). Creates the file on first use.
+    /// Fail-closed against the locked schema: a struct change without a
+    /// matching spec bump errors instead of appending an unreadable line.
     pub fn append(provenance: Provenance, banner: &str) -> Result<PathBuf> {
         let record = Self {
             tested_at_epoch: now_epoch(),
@@ -117,6 +119,9 @@ impl TestRecord {
             ssh_banner: Some(banner.trim().to_string()),
             provenance,
         };
+        let v = serde_json::to_value(&record)?;
+        crate::schemas::validate_json_against_spec(&crate::schemas::test_record_spec(), &v)
+            .map_err(|e| anyhow::anyhow!("test record violates locked schema: {e}"))?;
         let path = PathBuf::from(Self::LOG);
         let mut line = serde_json::to_string(&record)?;
         line.push('\n');
@@ -131,11 +136,17 @@ impl TestRecord {
     }
 
     /// Load the sidecar written by `build-media` for this image.
+    /// Rejects sidecars the locked schema rejects (corrupt or hand-edited).
     pub fn load_sidecar(image: &Path) -> Result<Provenance> {
         let path = Provenance::sidecar_path(image);
         let json = std::fs::read_to_string(&path)
             .with_context(|| format!("read sidecar {}", path.display()))?;
-        serde_json::from_str(&json).with_context(|| format!("parse sidecar {}", path.display()))
+        let prov: Provenance =
+            serde_json::from_str(&json).with_context(|| format!("parse sidecar {}", path.display()))?;
+        let v = serde_json::to_value(&prov)?;
+        crate::schemas::validate_json_against_spec(&crate::schemas::provenance_spec(), &v)
+            .map_err(|e| anyhow::anyhow!("sidecar {} violates locked schema: {e}", path.display()))?;
+        Ok(prov)
     }
 }
 
@@ -328,6 +339,11 @@ impl Provenance {
     }
 
     pub fn write_sidecar(&self, image: &Path) -> Result<PathBuf> {
+        // Fail closed: never write a sidecar the locked schema rejects.
+        // A struct change without a matching spec bump errors here, not in CI.
+        let v = serde_json::to_value(self)?;
+        crate::schemas::validate_json_against_spec(&crate::schemas::provenance_spec(), &v)
+            .map_err(|e| anyhow::anyhow!("provenance violates locked schema: {e}"))?;
         let path = Self::sidecar_path(image);
         let json = serde_json::to_string_pretty(self)?;
         std::fs::write(&path, json)?;
