@@ -30,7 +30,7 @@ png = "0.18"
 quick-xml = "0.42"
 reqwest = { version = "0.13.5", features = ["rustls", "stream", "json"] }
 russh = "0.65"
-schema-seal = "0.1.1"
+schema-seal = "0.2.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = { version = "0.11" }
@@ -80,8 +80,3 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 insta = "1.49.0"
-
-# Temporary: consume unreleased `List` + `validate` from the local checkout
-# until published upstream, then drop this and bump `schema-seal`.
-[patch.crates-io]
-schema-seal = { path = "../schema-seal" }
