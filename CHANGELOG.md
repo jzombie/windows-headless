@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/) and this project adheres to
  (or is loosely based on) Semantic Versioning.
 
+## [0.3.9-alpha] - 2026-12-15
+
+### Added
+
+- Locked JSON contracts: `schemas/provenance.v1.json` (build-media sidecar)
+  and `schemas/test_record.v1.json` (one `tested-isos.jsonl` line) via
+  `schema-seal` 0.2.0. Committed lockfiles fail `cargo test` on silent
+  rewrites, breaking version bumps ship as a new id, and uncommitted
+  lockfiles fail the commit gate.
+- Fail-closed runtime validation on all three production paths:
+  `build-media` validates before writing the sidecar, `install` validates
+  the sidecar on load, and `TestRecord::append` validates before appending
+  a log line. Struct/spec skew errors instead of corrupting data.
+
 ## [0.3.8-alpha] - 2026-12-10
 
 ### Changed
