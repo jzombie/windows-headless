@@ -30,7 +30,7 @@ png = "0.18"
 quick-xml = "0.42"
 reqwest = { version = "0.13.5", features = ["rustls", "stream", "json"] }
 russh = "0.66"
-schema-seal = "0.2.0"
+schema-seal = "0.2.1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = { version = "0.11" }
@@ -80,3 +80,9 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 insta = "1.49.0"
+
+# Temporary: consume the local schema-seal checkout until 0.2.1 (strict
+# validator, assert_struct_conforms, hermetic commit gate) publishes on
+# crates.io, then drop this section and keep the version bump.
+[patch.crates-io]
+schema-seal = { path = "../schema-seal" }

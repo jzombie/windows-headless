@@ -8,8 +8,10 @@
 //! Workflow:
 //!
 //! ```sh
-//! # Dump code-derived specs after editing (writes schemas/*.json):
-//! SCHEMA_SEAL_DUMP=1 cargo test -p windows-headless schemas -- --nocapture
+//! # Dump code-derived specs after editing (writes schemas/*.json).
+//! # Ignored by default so it never runs inside a normal `cargo test`
+//! # (it would rewrite the files the other tests are reading):
+//! cargo test -p windows-headless --lib schemas::tests::dump_spec_json_for_cli -- --ignored --exact --nocapture
 //! # Review the git diff, bump `version` in this file for the change,
 //! # then re-dump.
 //! # Breaking changes (rename / type / tighten) start a new `id`
@@ -285,17 +287,6 @@ pub fn all_specs() -> Vec<TableSchema> {
     vec![provenance_spec(), test_record_spec()]
 }
 
-/// Validate a runtime JSON value against a spec via the shared upstream
-/// validator (`schema_seal::validate`, one implementation for every repo).
-/// Extra object fields are allowed (serde aliases like `qemu_version` and
-/// future additions must not fail old data).
-pub fn validate_json_against_spec(
-    spec: &TableSchema,
-    value: &serde_json::Value,
-) -> Result<(), schema_seal::validate::ValidationFailure> {
-    schema_seal::validate::validate_json_against_schema(spec, value)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,8 +315,9 @@ mod tests {
     }
 
     /// Real `Provenance` serializes clean against `provenance_spec()`.
-    /// This is the wiring that stops struct/spec drift: rename a serde
-    /// field without updating the spec and this fails.
+    /// One call: upstream owns the strict recursion, this is the wiring
+    /// that stops struct/spec drift (rename a serde field without updating
+    /// the spec and this fails).
     #[test]
     fn provenance_struct_conforms_to_spec() {
         use crate::provenance::{DependencyPins, GuestParams, HostSpecs, IsoIdentity, Provenance};
@@ -361,14 +353,14 @@ mod tests {
                 accel: "hvf".into(),
             },
         };
-        let v = serde_json::to_value(&prov).expect("provenance serializes");
-        validate_json_against_spec(&provenance_spec(), &v)
-            .expect("real Provenance must conform to provenance_spec");
+        schema_seal::testing::assert_struct_conforms(&provenance_spec(), &prov);
     }
 
-    /// Real `TestRecord` serializes clean, and every committed
-    /// `tested-isos.jsonl` line parses *and* conforms after its serde
-    /// aliases normalize (`qemu_version` -> `qemu_tag`, etc.).
+    /// Every committed `tested-isos.jsonl` line validates raw against
+    /// `test_record_spec()`: the file on disk is canonical v1 (no legacy
+    /// aliases, no defaulted omissions), so external consumers reading the
+    /// published schema see exactly what we ship. A synthetic struct
+    /// roundtrip proves the writer side independently of history.
     #[test]
     fn test_record_struct_and_log_conform_to_spec() {
         use crate::provenance::TestRecord;
@@ -384,63 +376,230 @@ mod tests {
             if line.is_empty() {
                 continue;
             }
-            let rec: TestRecord = serde_json::from_str(line)
+            // Raw first: no serde laundering. Legacy aliases or missing
+            // non-nullable fields fail here, before any normalization.
+            let raw_value: serde_json::Value = serde_json::from_str(line)
                 .unwrap_or_else(|e| panic!("tested-isos.jsonl line {i} must parse: {e}"));
-            // Validate the normalized struct JSON (aliases resolved), not the
-            // raw line: old lines legitimately carry `qemu_version`.
+            schema_seal::validate::validate_json_against_schema_strict(&spec, &raw_value)
+                .unwrap_or_else(|e| panic!("tested-isos.jsonl line {i} must conform raw: {e}"));
+            let rec: TestRecord = serde_json::from_value(raw_value)
+                .unwrap_or_else(|e| panic!("tested-isos.jsonl line {i} must parse: {e}"));
+            // The normalized struct JSON (aliases resolved) must conform too.
             let v = serde_json::to_value(&rec).expect("record serializes");
-            validate_json_against_spec(&spec, &v)
+            schema_seal::validate::validate_json_against_schema_strict(&spec, &v)
                 .unwrap_or_else(|e| panic!("tested-isos.jsonl line {i} must conform: {e}"));
             lines += 1;
         }
         assert!(lines > 0, "tested-isos.jsonl must not be empty");
+        // Synthetic writer-side proof, independent of history.
+        let rec = TestRecord {
+            tested_at_epoch: 1_758_000_000,
+            outcome: "ssh-banner".into(),
+            ssh_banner: Some("SSH-2.0-test".into()),
+            provenance: crate::provenance::Provenance {
+                builder_version: "x".into(),
+                build_commit: "y".into(),
+                build_dirty: false,
+                built_at_epoch: 1_758_000_000,
+                source_iso: crate::provenance::IsoIdentity {
+                    file_name: "f".into(),
+                    size_bytes: 2,
+                    sha256: "s".into(),
+                    pvd_creation: None,
+                    wim_images: vec![],
+                },
+                host: crate::provenance::HostSpecs {
+                    os: "o".into(),
+                    os_version: "v".into(),
+                    arch: "a".into(),
+                },
+                deps: crate::provenance::DependencyPins {
+                    qemu_tag: "q".into(),
+                    wimlib_tag: "w".into(),
+                    virtio_iso_name: "v".into(),
+                    virtio_sha256: None,
+                    openssh_zip_name: "o".into(),
+                    openssh_release_tag: "r".into(),
+                },
+                guest: crate::provenance::GuestParams {
+                    arch: "a".into(),
+                    username: "u".into(),
+                    locale: "l".into(),
+                    accel: "hvf".into(),
+                },
+            },
+        };
+        schema_seal::testing::assert_struct_conforms(&spec, &rec);
     }
 
     #[test]
     fn conformance_rejects_drift() {
-        // Missing non-nullable field and wrong JSON type both fail, so a
-        // struct rename or type change without a spec bump is caught.
-        let spec = provenance_spec();
-        let mut good = serde_json::to_value(crate::provenance::Provenance {
-            builder_version: "x".into(),
-            build_commit: "y".into(),
-            build_dirty: false,
-            built_at_epoch: 1,
-            source_iso: crate::provenance::IsoIdentity {
-                file_name: "f".into(),
-                size_bytes: 2,
-                sha256: "s".into(),
-                pvd_creation: None,
-                wim_images: vec![],
-            },
-            host: crate::provenance::HostSpecs {
-                os: "o".into(),
-                os_version: "v".into(),
-                arch: "a".into(),
-            },
-            deps: crate::provenance::DependencyPins {
-                qemu_tag: "q".into(),
-                wimlib_tag: "w".into(),
-                virtio_iso_name: "v".into(),
-                virtio_sha256: None,
-                openssh_zip_name: "o".into(),
-                openssh_release_tag: "r".into(),
-            },
-            guest: crate::provenance::GuestParams {
-                arch: "a".into(),
-                username: "u".into(),
-                locale: "l".into(),
-                accel: "hvf".into(),
-            },
-        })
-        .expect("serializes");
-        validate_json_against_spec(&spec, &good).expect("fixture conforms");
-        // Drop a required field.
-        good.as_object_mut().unwrap().remove("builder_version");
-        assert!(validate_json_against_spec(&spec, &good).is_err());
+        // Every mutation a careless struct edit can produce must fail the
+        // strict validator, on both specs: missing fields, wrong types,
+        // nulls, nested misses, bad list elements, and undeclared extras.
+        for spec in all_specs() {
+            let mut good = if spec.id == "provenance" {
+                serde_json::to_value(crate::provenance::Provenance {
+                    builder_version: "x".into(),
+                    build_commit: "y".into(),
+                    build_dirty: false,
+                    built_at_epoch: 1,
+                    source_iso: crate::provenance::IsoIdentity {
+                        file_name: "f".into(),
+                        size_bytes: 2,
+                        sha256: "s".into(),
+                        pvd_creation: None,
+                        wim_images: vec![],
+                    },
+                    host: crate::provenance::HostSpecs {
+                        os: "o".into(),
+                        os_version: "v".into(),
+                        arch: "a".into(),
+                    },
+                    deps: crate::provenance::DependencyPins {
+                        qemu_tag: "q".into(),
+                        wimlib_tag: "w".into(),
+                        virtio_iso_name: "v".into(),
+                        virtio_sha256: None,
+                        openssh_zip_name: "o".into(),
+                        openssh_release_tag: "r".into(),
+                    },
+                    guest: crate::provenance::GuestParams {
+                        arch: "a".into(),
+                        username: "u".into(),
+                        locale: "l".into(),
+                        accel: "hvf".into(),
+                    },
+                })
+                .expect("serializes")
+            } else {
+                serde_json::json!({
+                    "tested_at_epoch": 1,
+                    "outcome": "ssh-banner",
+                    "ssh_banner": serde_json::Value::Null,
+                    "provenance": {
+                        "builder_version": "x",
+                        "build_commit": "y",
+                        "build_dirty": false,
+                        "built_at_epoch": 1,
+                        "source_iso": {
+                            "file_name": "f",
+                            "size_bytes": 2,
+                            "sha256": "s",
+                            "pvd_creation": serde_json::Value::Null,
+                            "wim_images": []
+                        },
+                        "host": {"os": "o", "os_version": "v", "arch": "a"},
+                        "deps": {
+                            "qemu_tag": "q",
+                            "wimlib_tag": "w",
+                            "virtio_iso_name": "v",
+                            "virtio_sha256": serde_json::Value::Null,
+                            "openssh_zip_name": "o",
+                            "openssh_release_tag": "r"
+                        },
+                        "guest": {
+                            "arch": "a",
+                            "username": "u",
+                            "locale": "l",
+                            "accel": "hvf"
+                        }
+                    }
+                })
+            };
+            schema_seal::validate::validate_json_against_schema_strict(&spec, &good)
+                .unwrap_or_else(|e| panic!("{} fixture conforms: {e}", spec.id));
+            // Drop a required top-level field.
+            let top_key = if spec.id == "provenance" {
+                "builder_version"
+            } else {
+                "outcome"
+            };
+            let mut missing = good.clone();
+            missing.as_object_mut().unwrap().remove(top_key);
+            assert!(
+                schema_seal::validate::validate_json_against_schema_strict(&spec, &missing).is_err(),
+                "{}: missing {top_key} must fail",
+                spec.id
+            );
+            // Wrong primitive type.
+            let mut wrong_type = good.clone();
+            if spec.id == "provenance" {
+                wrong_type["built_at_epoch"] = serde_json::json!("not-a-number");
+            } else {
+                wrong_type["tested_at_epoch"] = serde_json::json!("not-a-number");
+            }
+            assert!(
+                schema_seal::validate::validate_json_against_schema_strict(&spec, &wrong_type).is_err(),
+                "{}: wrong type must fail",
+                spec.id
+            );
+            // Null in a non-nullable column.
+            let mut nulled = good.clone();
+            if spec.id == "provenance" {
+                nulled["builder_version"] = serde_json::Value::Null;
+            } else {
+                nulled["outcome"] = serde_json::Value::Null;
+            }
+            assert!(
+                schema_seal::validate::validate_json_against_schema_strict(&spec, &nulled).is_err(),
+                "{}: null must fail",
+                spec.id
+            );
+            // Missing nested table field (serde defaults would mask this on
+            // the read path, so the raw validator must catch it).
+            let mut nested = good.clone();
+            let guest = if spec.id == "provenance" {
+                nested["guest"].as_object_mut().unwrap()
+            } else {
+                nested["provenance"]["guest"].as_object_mut().unwrap()
+            };
+            guest.remove("accel");
+            assert!(
+                schema_seal::validate::validate_json_against_schema_strict(&spec, &nested).is_err(),
+                "{}: missing nested accel must fail",
+                spec.id
+            );
+            // Wrong element type inside `wim_images`.
+            let mut bad_list = good.clone();
+            let wim = if spec.id == "provenance" {
+                bad_list["source_iso"]["wim_images"].as_array_mut().unwrap()
+            } else {
+                bad_list["provenance"]["source_iso"]["wim_images"]
+                    .as_array_mut()
+                    .unwrap()
+            };
+            wim.push(serde_json::json!(7));
+            assert!(
+                schema_seal::validate::validate_json_against_schema_strict(&spec, &bad_list).is_err(),
+                "{}: bad list element must fail",
+                spec.id
+            );
+            // Undeclared extra field: the additive-drift tripwire.
+            let mut extra = good.clone();
+            extra.as_object_mut().unwrap().insert(
+                "brand_new_undocumented_field".into(),
+                serde_json::json!("leak"),
+            );
+            assert!(
+                schema_seal::validate::validate_json_against_schema_strict(&spec, &extra).is_err(),
+                "{}: extra field must fail",
+                spec.id
+            );
+            // Sanity: the open-world upstream validator still allows the
+            // extra field (proves the strict layer is what catches it).
+            assert!(
+                schema_seal::validate::validate_json_against_schema(&spec, &extra).is_ok(),
+                "{}: upstream must stay open-world",
+                spec.id
+            );
+            let _ = &mut good;
+        }
     }
 
     /// Library-owned commit binding: fails on uncommitted lockfiles.
+    /// Upstream skips cleanly where there is no git worktree (tarball and
+    /// `.git`-less container builds), so this stays a plain call.
     #[test]
     fn lockfiles_are_committed_to_git() {
         schema_seal::testing::assert_specs_committed(
@@ -451,12 +610,11 @@ mod tests {
     }
 
     /// Dump code-derived specs to `schemas/<id>.v<version>.json`.
-    /// Opt-in: only runs with `SCHEMA_SEAL_DUMP=1`.
+    /// `#[ignore]`d so a plain `cargo test` never rewrites the lockfiles
+    /// the sibling tests are concurrently reading; run explicitly.
     #[test]
+    #[ignore]
     fn dump_spec_json_for_cli() {
-        if std::env::var("SCHEMA_SEAL_DUMP").as_deref() != Ok("1") {
-            return;
-        }
         schema_seal::testing::dump_specs_to_dir(
             &all_specs(),
             &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("schemas"),
