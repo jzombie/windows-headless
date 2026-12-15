@@ -285,7 +285,9 @@ pub fn test_record_spec() -> TableSchema {
     }
 }
 
-/// All locked specs, in commit order.
+/// All locked specs, in commit order. Test-only: every caller lives in
+/// `mod tests` (lockfile match/chain/commit gates and the dump helper).
+#[cfg(test)]
 pub fn all_specs() -> Vec<TableSchema> {
     vec![provenance_spec(), test_record_spec()]
 }
