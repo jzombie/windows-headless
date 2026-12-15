@@ -34,12 +34,7 @@
 use schema_seal::{ColumnSpec, LogicalType, TableSchema};
 use std::collections::BTreeMap;
 
-fn col(
-    name: &str,
-    logical_type: LogicalType,
-    nullable: bool,
-    description: &str,
-) -> ColumnSpec {
+fn col(name: &str, logical_type: LogicalType, nullable: bool, description: &str) -> ColumnSpec {
     ColumnSpec {
         name: name.into(),
         logical_type,
@@ -66,7 +61,12 @@ fn col_with_attrs(
 /// `IsoIdentity` fields (`Provenance::source_iso`).
 fn iso_identity_fields() -> Vec<ColumnSpec> {
     vec![
-        col("file_name", LogicalType::Utf8, false, "User-supplied retail ISO file name."),
+        col(
+            "file_name",
+            LogicalType::Utf8,
+            false,
+            "User-supplied retail ISO file name.",
+        ),
         col_with_attrs(
             "size_bytes",
             LogicalType::UInt64,
@@ -101,7 +101,12 @@ fn iso_identity_fields() -> Vec<ColumnSpec> {
 /// `HostSpecs` fields (`Provenance::host`).
 fn host_fields() -> Vec<ColumnSpec> {
     vec![
-        col("os", LogicalType::Utf8, false, "std::env::consts::OS of the build host."),
+        col(
+            "os",
+            LogicalType::Utf8,
+            false,
+            "std::env::consts::OS of the build host.",
+        ),
         col(
             "os_version",
             LogicalType::Utf8,
@@ -157,8 +162,18 @@ fn dependency_pins_fields() -> Vec<ColumnSpec> {
 /// `GuestParams` fields (`Provenance::guest`).
 fn guest_params_fields() -> Vec<ColumnSpec> {
     vec![
-        col("arch", LogicalType::Utf8, false, "Guest arch XML string (arm64/x64)."),
-        col("username", LogicalType::Utf8, false, "Answer-file username (never the password)."),
+        col(
+            "arch",
+            LogicalType::Utf8,
+            false,
+            "Guest arch XML string (arm64/x64).",
+        ),
+        col(
+            "username",
+            LogicalType::Utf8,
+            false,
+            "Answer-file username (never the password).",
+        ),
         col("locale", LogicalType::Utf8, false, "Answer-file locale."),
         col(
             "accel",
@@ -265,7 +280,12 @@ pub fn test_record_spec() -> TableSchema {
                 "UTC time the install outcome was recorded (seconds since epoch).",
                 &[("format", "epoch_secs")],
             ),
-            col("outcome", LogicalType::Utf8, false, "Install outcome (\"ssh-banner\")."),
+            col(
+                "outcome",
+                LogicalType::Utf8,
+                false,
+                "Install outcome (\"ssh-banner\").",
+            ),
             col(
                 "ssh_banner",
                 LogicalType::Utf8,
@@ -304,7 +324,12 @@ mod tests {
         for spec in all_specs() {
             assert!(!spec.id.is_empty(), "empty spec id");
             assert!(!spec.columns.is_empty(), "empty columns for {}", spec.id);
-            eprintln!("{} v{} fp {}", spec.id, spec.version, spec.fingerprint_hex());
+            eprintln!(
+                "{} v{} fp {}",
+                spec.id,
+                spec.version,
+                spec.fingerprint_hex()
+            );
         }
         assert_eq!(provenance_spec().id, "provenance");
         assert_eq!(test_record_spec().id, "test_record");
@@ -369,11 +394,9 @@ mod tests {
     #[test]
     fn test_record_struct_and_log_conform_to_spec() {
         use crate::provenance::TestRecord;
-        let raw = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tested-isos.jsonl"
-        ))
-        .expect("read tested-isos.jsonl");
+        let raw =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tested-isos.jsonl"))
+                .expect("read tested-isos.jsonl");
         let spec = test_record_spec();
         let mut lines = 0;
         for (i, line) in raw.lines().enumerate() {
@@ -526,7 +549,8 @@ mod tests {
             let mut missing = good.clone();
             missing.as_object_mut().unwrap().remove(top_key);
             assert!(
-                schema_seal::validate::validate_json_against_schema_strict(&spec, &missing).is_err(),
+                schema_seal::validate::validate_json_against_schema_strict(&spec, &missing)
+                    .is_err(),
                 "{}: missing {top_key} must fail",
                 spec.id
             );
@@ -538,7 +562,8 @@ mod tests {
                 wrong_type["tested_at_epoch"] = serde_json::json!("not-a-number");
             }
             assert!(
-                schema_seal::validate::validate_json_against_schema_strict(&spec, &wrong_type).is_err(),
+                schema_seal::validate::validate_json_against_schema_strict(&spec, &wrong_type)
+                    .is_err(),
                 "{}: wrong type must fail",
                 spec.id
             );
@@ -579,7 +604,8 @@ mod tests {
             };
             wim.push(serde_json::json!(7));
             assert!(
-                schema_seal::validate::validate_json_against_schema_strict(&spec, &bad_list).is_err(),
+                schema_seal::validate::validate_json_against_schema_strict(&spec, &bad_list)
+                    .is_err(),
                 "{}: bad list element must fail",
                 spec.id
             );

@@ -153,8 +153,11 @@ impl TestRecord {
             .with_context(|| format!("read sidecar {}", path.display()))?;
         let raw: serde_json::Value = serde_json::from_str(&json)
             .with_context(|| format!("parse sidecar {}", path.display()))?;
-        schema_seal::validate::validate_json_against_schema(&crate::schemas::provenance_spec(), &raw)
-            .map_err(|e| anyhow::anyhow!("sidecar {} violates locked schema: {e}", path.display()))?;
+        schema_seal::validate::validate_json_against_schema(
+            &crate::schemas::provenance_spec(),
+            &raw,
+        )
+        .map_err(|e| anyhow::anyhow!("sidecar {} violates locked schema: {e}", path.display()))?;
         let prov: Provenance = serde_json::from_value(raw)
             .with_context(|| format!("parse sidecar {}", path.display()))?;
         Ok(prov)
