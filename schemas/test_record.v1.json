@@ -2,7 +2,7 @@
   "id": "test_record",
   "version": "1",
   "description": "One tested-isos.jsonl line: ISO identity plus install outcome.",
-  "order_significant": true,
+  "order_significant": false,
   "columns": [
     {
       "name": "tested_at_epoch",

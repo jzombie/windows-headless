@@ -242,7 +242,9 @@ pub fn provenance_spec() -> TableSchema {
         id: "provenance".into(),
         version: "1".into(),
         description: Some("build-media provenance sidecar.".into()),
-        order_significant: true,
+        // JSON objects are unordered (`serde_json` normalizes through
+        // `BTreeMap`): field order carries no meaning on the wire.
+        order_significant: false,
         columns: provenance_fields(),
     }
 }
@@ -253,7 +255,8 @@ pub fn test_record_spec() -> TableSchema {
         id: "test_record".into(),
         version: "1".into(),
         description: Some("One tested-isos.jsonl line: ISO identity plus install outcome.".into()),
-        order_significant: true,
+        // Same as `provenance_spec`: JSON objects are unordered.
+        order_significant: false,
         columns: vec![
             col_with_attrs(
                 "tested_at_epoch",
@@ -384,7 +387,10 @@ mod tests {
                 .unwrap_or_else(|e| panic!("tested-isos.jsonl line {i} must conform raw: {e}"));
             let rec: TestRecord = serde_json::from_value(raw_value)
                 .unwrap_or_else(|e| panic!("tested-isos.jsonl line {i} must parse: {e}"));
-            // The normalized struct JSON (aliases resolved) must conform too.
+            // Then the `TestRecord` re-serialization roundtrip must conform
+            // too: struct -> JSON must equal what the writer emits. (All
+            // committed lines are canonical v1, so no alias resolution
+            // fires here; the check guards the writer, not history.)
             let v = serde_json::to_value(&rec).expect("record serializes");
             schema_seal::validate::validate_json_against_schema_strict(&spec, &v)
                 .unwrap_or_else(|e| panic!("tested-isos.jsonl line {i} must conform: {e}"));
@@ -438,7 +444,7 @@ mod tests {
         // strict validator, on both specs: missing fields, wrong types,
         // nulls, nested misses, bad list elements, and undeclared extras.
         for spec in all_specs() {
-            let mut good = if spec.id == "provenance" {
+            let good = if spec.id == "provenance" {
                 serde_json::to_value(crate::provenance::Provenance {
                     builder_version: "x".into(),
                     build_commit: "y".into(),
@@ -575,7 +581,8 @@ mod tests {
                 "{}: bad list element must fail",
                 spec.id
             );
-            // Undeclared extra field: the additive-drift tripwire.
+            // Undeclared extra field: the additive-drift tripwire, top level
+            // and nested (strict recursion must catch both).
             let mut extra = good.clone();
             extra.as_object_mut().unwrap().insert(
                 "brand_new_undocumented_field".into(),
@@ -586,6 +593,19 @@ mod tests {
                 "{}: extra field must fail",
                 spec.id
             );
+            let mut nested_extra = good.clone();
+            let guest_obj = if spec.id == "provenance" {
+                nested_extra["guest"].as_object_mut().unwrap()
+            } else {
+                nested_extra["provenance"]["guest"].as_object_mut().unwrap()
+            };
+            guest_obj.insert("sneaky".into(), serde_json::json!(1));
+            assert!(
+                schema_seal::validate::validate_json_against_schema_strict(&spec, &nested_extra)
+                    .is_err(),
+                "{}: nested extra field must fail",
+                spec.id
+            );
             // Sanity: the open-world upstream validator still allows the
             // extra field (proves the strict layer is what catches it).
             assert!(
@@ -593,7 +613,6 @@ mod tests {
                 "{}: upstream must stay open-world",
                 spec.id
             );
-            let _ = &mut good;
         }
     }
 

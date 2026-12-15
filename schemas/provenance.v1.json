@@ -2,7 +2,7 @@
   "id": "provenance",
   "version": "1",
   "description": "build-media provenance sidecar.",
-  "order_significant": true,
+  "order_significant": false,
   "columns": [
     {
       "name": "builder_version",
