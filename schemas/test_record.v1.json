@@ -1,0 +1,229 @@
+{
+  "id": "test_record",
+  "version": "1",
+  "description": "One tested-isos.jsonl line: ISO identity plus install outcome.",
+  "order_significant": true,
+  "columns": [
+    {
+      "name": "tested_at_epoch",
+      "logical_type": "uint64",
+      "nullable": false,
+      "description": "UTC time the install outcome was recorded (seconds since epoch).",
+      "attrs": {
+        "format": "epoch_secs"
+      }
+    },
+    {
+      "name": "outcome",
+      "logical_type": "utf8",
+      "nullable": false,
+      "description": "Install outcome (\"ssh-banner\")."
+    },
+    {
+      "name": "ssh_banner",
+      "logical_type": "utf8",
+      "nullable": true,
+      "description": "Trimmed SSH banner proving the landed shell."
+    },
+    {
+      "name": "provenance",
+      "logical_type": {
+        "table": {
+          "fields": [
+            {
+              "name": "builder_version",
+              "logical_type": "utf8",
+              "nullable": false,
+              "description": "This crate's version (CARGO_PKG_VERSION at compile time)."
+            },
+            {
+              "name": "build_commit",
+              "logical_type": "utf8",
+              "nullable": false,
+              "description": "Git commit the binary was built from (\"unknown\" for tarballs)."
+            },
+            {
+              "name": "build_dirty",
+              "logical_type": "boolean",
+              "nullable": false,
+              "description": "Uncommitted changes present at compile time."
+            },
+            {
+              "name": "built_at_epoch",
+              "logical_type": "uint64",
+              "nullable": false,
+              "description": "UTC build timestamp (seconds since epoch).",
+              "attrs": {
+                "format": "epoch_secs"
+              }
+            },
+            {
+              "name": "source_iso",
+              "logical_type": {
+                "table": {
+                  "fields": [
+                    {
+                      "name": "file_name",
+                      "logical_type": "utf8",
+                      "nullable": false,
+                      "description": "User-supplied retail ISO file name."
+                    },
+                    {
+                      "name": "size_bytes",
+                      "logical_type": "uint64",
+                      "nullable": false,
+                      "description": "ISO size in bytes (dedup/parse guard).",
+                      "attrs": {
+                        "unit": "bytes"
+                      }
+                    },
+                    {
+                      "name": "sha256",
+                      "logical_type": "utf8",
+                      "nullable": false,
+                      "description": "SHA-256 hex of the full ISO (dedup key).",
+                      "attrs": {
+                        "format": "sha256hex"
+                      }
+                    },
+                    {
+                      "name": "pvd_creation",
+                      "logical_type": "utf8",
+                      "nullable": true,
+                      "description": "ISO9660 PVD volume creation stamp; null on UDF-only images."
+                    },
+                    {
+                      "name": "wim_images",
+                      "logical_type": {
+                        "list": {
+                          "element": "utf8"
+                        }
+                      },
+                      "nullable": false,
+                      "description": "install.wim image names (best-effort)."
+                    }
+                  ]
+                }
+              },
+              "nullable": false,
+              "description": "Identity of the user-supplied retail Windows ISO."
+            },
+            {
+              "name": "host",
+              "logical_type": {
+                "table": {
+                  "fields": [
+                    {
+                      "name": "os",
+                      "logical_type": "utf8",
+                      "nullable": false,
+                      "description": "std::env::consts::OS of the build host."
+                    },
+                    {
+                      "name": "os_version",
+                      "logical_type": "utf8",
+                      "nullable": false,
+                      "description": "Host OS version (sw_vers / PRETTY_NAME), or \"unknown\"."
+                    },
+                    {
+                      "name": "arch",
+                      "logical_type": "utf8",
+                      "nullable": false,
+                      "description": "Host architecture."
+                    }
+                  ]
+                }
+              },
+              "nullable": false,
+              "description": "Machine that ran the build."
+            },
+            {
+              "name": "deps",
+              "logical_type": {
+                "table": {
+                  "fields": [
+                    {
+                      "name": "qemu_tag",
+                      "logical_type": "utf8",
+                      "nullable": false,
+                      "description": "Full portable QEMU release tag (never a bare version)."
+                    },
+                    {
+                      "name": "wimlib_tag",
+                      "logical_type": "utf8",
+                      "nullable": false,
+                      "description": "Full portable wimlib release tag (never a bare version)."
+                    },
+                    {
+                      "name": "virtio_iso_name",
+                      "logical_type": "utf8",
+                      "nullable": false,
+                      "description": "VirtIO ISO file name, or \"<drivers-dir>\" for --drivers-dir builds."
+                    },
+                    {
+                      "name": "virtio_sha256",
+                      "logical_type": "utf8",
+                      "nullable": true,
+                      "description": "SHA-256 hex of the VirtIO ISO; null for --drivers-dir builds."
+                    },
+                    {
+                      "name": "openssh_zip_name",
+                      "logical_type": "utf8",
+                      "nullable": false,
+                      "description": "Per-arch OpenSSH zip file name."
+                    },
+                    {
+                      "name": "openssh_release_tag",
+                      "logical_type": "utf8",
+                      "nullable": false,
+                      "description": "Pinned OpenSSH release tag."
+                    }
+                  ]
+                }
+              },
+              "nullable": false,
+              "description": "Every external input that isn't the ISO."
+            },
+            {
+              "name": "guest",
+              "logical_type": {
+                "table": {
+                  "fields": [
+                    {
+                      "name": "arch",
+                      "logical_type": "utf8",
+                      "nullable": false,
+                      "description": "Guest arch XML string (arm64/x64)."
+                    },
+                    {
+                      "name": "username",
+                      "logical_type": "utf8",
+                      "nullable": false,
+                      "description": "Answer-file username (never the password)."
+                    },
+                    {
+                      "name": "locale",
+                      "logical_type": "utf8",
+                      "nullable": false,
+                      "description": "Answer-file locale."
+                    },
+                    {
+                      "name": "accel",
+                      "logical_type": "utf8",
+                      "nullable": false,
+                      "description": "QEMU accelerator used (hvf/kvm/tcg); \"unknown\" for pre-accel log lines."
+                    }
+                  ]
+                }
+              },
+              "nullable": false,
+              "description": "Answer-file parameters (usernames/locales only)."
+            }
+          ]
+        }
+      },
+      "nullable": false,
+      "description": "Provenance of the tested image."
+    }
+  ]
+}
