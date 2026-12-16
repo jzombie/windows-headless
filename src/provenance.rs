@@ -110,6 +110,8 @@ impl TestRecord {
 
     /// Append one line to [`TestRecord::LOG`] in the current directory
     /// (repo root in practice). Creates the file on first use.
+    /// Fail-closed against the locked schema: a struct change without a
+    /// matching spec bump errors instead of appending an unreadable line.
     pub fn append(provenance: Provenance, banner: &str) -> Result<PathBuf> {
         let record = Self {
             tested_at_epoch: now_epoch(),
@@ -117,8 +119,16 @@ impl TestRecord {
             ssh_banner: Some(banner.trim().to_string()),
             provenance,
         };
+        let v = serde_json::to_value(&record)?;
+        schema_seal::validate::validate_json_against_schema_strict(
+            &crate::schemas::test_record_spec(),
+            &v,
+        )
+        .map_err(|e| anyhow::anyhow!("test record violates locked schema: {e}"))?;
         let path = PathBuf::from(Self::LOG);
-        let mut line = serde_json::to_string(&record)?;
+        // Render the already-validated value: one struct serialization per
+        // write, deterministic key order via `BTreeMap`.
+        let mut line = serde_json::to_string(&v)?;
         line.push('\n');
         use std::io::Write;
         std::fs::OpenOptions::new()
@@ -131,11 +141,26 @@ impl TestRecord {
     }
 
     /// Load the sidecar written by `build-media` for this image.
+    /// Read path is open-world by design: raw bytes are validated for
+    /// missing fields and type errors, but unknown keys pass so a newer
+    /// additive sidecar never breaks an older `install`. The contract is
+    /// v1-canonical: sidecars using pre-v1 renamed keys (`qemu_version`)
+    /// or omitting v1-required fields (`guest.accel`) are rejected here
+    /// with the schema error and never reach `serde` normalization.
     pub fn load_sidecar(image: &Path) -> Result<Provenance> {
         let path = Provenance::sidecar_path(image);
         let json = std::fs::read_to_string(&path)
             .with_context(|| format!("read sidecar {}", path.display()))?;
-        serde_json::from_str(&json).with_context(|| format!("parse sidecar {}", path.display()))
+        let raw: serde_json::Value = serde_json::from_str(&json)
+            .with_context(|| format!("parse sidecar {}", path.display()))?;
+        schema_seal::validate::validate_json_against_schema(
+            &crate::schemas::provenance_spec(),
+            &raw,
+        )
+        .map_err(|e| anyhow::anyhow!("sidecar {} violates locked schema: {e}", path.display()))?;
+        let prov: Provenance = serde_json::from_value(raw)
+            .with_context(|| format!("parse sidecar {}", path.display()))?;
+        Ok(prov)
     }
 }
 
@@ -328,8 +353,19 @@ impl Provenance {
     }
 
     pub fn write_sidecar(&self, image: &Path) -> Result<PathBuf> {
+        // Fail closed with the strict validator: a struct change without a
+        // matching spec bump errors here, not in CI. Strict (not open-world)
+        // so undeclared new fields can't slip into the artifact.
+        let v = serde_json::to_value(self)?;
+        schema_seal::validate::validate_json_against_schema_strict(
+            &crate::schemas::provenance_spec(),
+            &v,
+        )
+        .map_err(|e| anyhow::anyhow!("provenance violates locked schema: {e}"))?;
         let path = Self::sidecar_path(image);
-        let json = serde_json::to_string_pretty(self)?;
+        // Render the already-validated value: one struct serialization per
+        // write, deterministic key order via `BTreeMap`.
+        let json = serde_json::to_string_pretty(&v)?;
         std::fs::write(&path, json)?;
         eprintln!("media: provenance {}", path.display());
         Ok(path)

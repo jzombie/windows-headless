@@ -12,6 +12,7 @@ pub mod qemu;
 #[cfg(feature = "downloader")]
 pub mod qemu_portable;
 pub mod qmp;
+pub(crate) mod schemas;
 pub mod screen_knn;
 pub mod sizes;
 pub mod ssh;
