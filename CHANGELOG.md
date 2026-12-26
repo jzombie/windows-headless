@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/) and this project adheres to
  (or is loosely based on) Semantic Versioning.
 
+## [0.3.10-alpha] - 2026-12-25
+
+### Added
+
+- [ci] Initial cross-platform binaries. See [releases](https://github.com/jzombie/windows-headless/releases).
+
+### Changed
+
+- Routine maintenance: updated dependencies to their latest compatible versions. No functional changes.
+
 ## [0.3.9-alpha] - 2026-12-15
 
 ### Added

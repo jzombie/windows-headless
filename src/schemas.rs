@@ -1,19 +1,19 @@
 //! Locked JSON-schema contracts for the repo's JSON shapes.
 //!
 //! [`schema-seal`](https://crates.io/crates/schema-seal) [`TableSchema`]s
-//! committed as unsigned lockfiles (`schemas/<id>.v<version>.json`):
+//! committed as unsigned rolling lockfiles (`schemas/<id>.schema.json`):
 //! drift detection only, no keys, no signatures. `cargo test` fails if
 //! code-derived canonical bytes differ from the file.
 //!
 //! Workflow:
 //!
 //! ```sh
-//! # Dump code-derived specs after editing (writes schemas/*.json).
+//! # Dump code-derived specs after editing (writes schemas/*.schema.json).
 //! # Ignored by default so it never runs inside a normal `cargo test`
 //! # (it would rewrite the files the other tests are reading):
 //! cargo test -p windows-headless --lib schemas::tests::dump_spec_json_for_cli -- --ignored --exact --nocapture
 //! # Review the git diff, bump `version` in this file for the change,
-//! # then re-dump.
+//! # then re-dump (rolling mode rewrites the same file in place).
 //! # Breaking changes (rename / type / tighten) start a new `id`
 //! # (e.g. `provenance_v2`), never an in-place edit.
 //! ```
@@ -27,12 +27,26 @@
 //! use (schema-seal does not derive from the Rust AST). Field renames,
 //! type changes, or nullability tightenings therefore require a new `id`
 //! (e.g. `provenance_v2`); backward-compatible additions bump `version`.
+//! Rolling mode has no mechanical evolution gate: the accumulate-only
+//! `assert_chain_compatible` panics on rolling files and is not run, so
+//! a breaking in-place edit plus re-dump passes the match gate.
+//! Compatibility across versions is not mechanically enforced
+//! (no in-crate or CI gate in rolling mode); inspect the lockfile
+//! git diff before re-dumping.
 //!
 //! `wim_images` is a `Vec<String>` in Rust, modeled as
 //! `LogicalType::List { element: Utf8 }` (ordered JSON array, items required).
 
+use schema_seal::Validate as _;
 use schema_seal::{ColumnSpec, LogicalType, TableSchema};
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+/// Single source for lockfile naming mode, passed to the dump writer
+/// and both test gates so they cannot disagree on file paths.
+/// Test-only: every consumer (dump helper + gates) lives in `mod tests`.
+#[cfg(test)]
+const ROLLING_LOCKFILES: bool = true;
 
 fn col(name: &str, logical_type: LogicalType, nullable: bool, description: &str) -> ColumnSpec {
     ColumnSpec {
@@ -252,7 +266,7 @@ fn provenance_fields() -> Vec<ColumnSpec> {
 }
 
 /// `build-media` sidecar contract (`<image>.json`).
-pub fn provenance_spec() -> TableSchema {
+fn provenance_spec() -> TableSchema {
     TableSchema {
         id: "provenance".into(),
         version: "1".into(),
@@ -265,7 +279,7 @@ pub fn provenance_spec() -> TableSchema {
 }
 
 /// One `tested-isos.jsonl` line contract.
-pub fn test_record_spec() -> TableSchema {
+fn test_record_spec() -> TableSchema {
     TableSchema {
         id: "test_record".into(),
         version: "1".into(),
@@ -305,8 +319,62 @@ pub fn test_record_spec() -> TableSchema {
     }
 }
 
+// Cached compiled validators: schema-seal 0.5 compiles a `Validator`
+// once per spec (and caches its fingerprint). Specs are built once
+// into statics so validators can borrow them for `'static`.
+static PROVENANCE_SPEC: OnceLock<TableSchema> = OnceLock::new();
+static PROVENANCE_STRICT: OnceLock<schema_seal::Validator<'static>> = OnceLock::new();
+static PROVENANCE_OPEN: OnceLock<schema_seal::Validator<'static>> = OnceLock::new();
+static TEST_RECORD_SPEC: OnceLock<TableSchema> = OnceLock::new();
+static TEST_RECORD_STRICT: OnceLock<schema_seal::Validator<'static>> = OnceLock::new();
+
+fn provenance_validator_strict() -> &'static schema_seal::Validator<'static> {
+    PROVENANCE_STRICT.get_or_init(|| {
+        let spec = PROVENANCE_SPEC.get_or_init(provenance_spec);
+        schema_seal::Validator::strict(spec).expect("compiled-in provenance schema must be valid")
+    })
+}
+
+fn provenance_validator_open() -> &'static schema_seal::Validator<'static> {
+    PROVENANCE_OPEN.get_or_init(|| {
+        let spec = PROVENANCE_SPEC.get_or_init(provenance_spec);
+        schema_seal::Validator::open(spec).expect("compiled-in provenance schema must be valid")
+    })
+}
+
+fn test_record_validator_strict() -> &'static schema_seal::Validator<'static> {
+    TEST_RECORD_STRICT.get_or_init(|| {
+        let spec = TEST_RECORD_SPEC.get_or_init(test_record_spec);
+        schema_seal::Validator::strict(spec).expect("compiled-in test_record schema must be valid")
+    })
+}
+
+/// Strict (closed-world) validation of a provenance payload. A
+/// failure to compile the cached validator panics as an internal
+/// defect in the compiled-in spec; only payload failures return.
+pub fn validate_provenance_strict(v: &serde_json::Value) -> anyhow::Result<()> {
+    provenance_validator_strict()
+        .validate(v)
+        .map_err(anyhow::Error::from)
+}
+
+/// Open-world validation of a provenance payload (readers tolerate
+/// extra fields from newer writers).
+pub fn validate_provenance_open(v: &serde_json::Value) -> anyhow::Result<()> {
+    provenance_validator_open()
+        .validate(v)
+        .map_err(anyhow::Error::from)
+}
+
+/// Strict (closed-world) validation of a test-record payload.
+pub fn validate_test_record_strict(v: &serde_json::Value) -> anyhow::Result<()> {
+    test_record_validator_strict()
+        .validate(v)
+        .map_err(anyhow::Error::from)
+}
+
 /// All locked specs, in commit order. Test-only: every caller lives in
-/// `mod tests` (lockfile match/chain/commit gates and the dump helper).
+/// `mod tests` (lockfile match/commit gates and the dump helper).
 #[cfg(test)]
 pub fn all_specs() -> Vec<TableSchema> {
     vec![provenance_spec(), test_record_spec()]
@@ -336,12 +404,15 @@ mod tests {
     }
 
     /// Library-enforced, not copy-paste: `schema_seal::testing` owns the
-    /// mechanics (match + append-only + chain). This test is three lines.
+    /// mechanics. Rolling mode reads the stable `<id>.schema.json`
+    /// files and only proves code == committed lockfile.
+    /// `assert_chain_compatible` is accumulate-only (it panics on
+    /// rolling files), so cross-version compatibility is NOT
+    /// test-enforced here; there is no CI gate either — review the diff.
     #[test]
-    fn locked_schemas_match_and_evolve_cleanly() {
+    fn locked_schemas_match() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("schemas");
-        schema_seal::testing::assert_lockfiles_match(&all_specs(), &dir);
-        schema_seal::testing::assert_chain_compatible(&dir);
+        schema_seal::testing::assert_lockfiles_match(&all_specs(), &dir, ROLLING_LOCKFILES);
     }
 
     /// Real `Provenance` serializes clean against `provenance_spec()`.
@@ -397,7 +468,6 @@ mod tests {
         let raw =
             std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tested-isos.jsonl"))
                 .expect("read tested-isos.jsonl");
-        let spec = test_record_spec();
         let mut lines = 0;
         for (i, line) in raw.lines().enumerate() {
             let line = line.trim();
@@ -408,7 +478,7 @@ mod tests {
             // non-nullable fields fail here, before any normalization.
             let raw_value: serde_json::Value = serde_json::from_str(line)
                 .unwrap_or_else(|e| panic!("tested-isos.jsonl line {i} must parse: {e}"));
-            schema_seal::validate::validate_json_against_schema_strict(&spec, &raw_value)
+            validate_test_record_strict(&raw_value)
                 .unwrap_or_else(|e| panic!("tested-isos.jsonl line {i} must conform raw: {e}"));
             let rec: TestRecord = serde_json::from_value(raw_value)
                 .unwrap_or_else(|e| panic!("tested-isos.jsonl line {i} must parse: {e}"));
@@ -417,7 +487,7 @@ mod tests {
             // committed lines are canonical v1, so no alias resolution
             // fires here; the check guards the writer, not history.)
             let v = serde_json::to_value(&rec).expect("record serializes");
-            schema_seal::validate::validate_json_against_schema_strict(&spec, &v)
+            validate_test_record_strict(&v)
                 .unwrap_or_else(|e| panic!("tested-isos.jsonl line {i} must conform: {e}"));
             lines += 1;
         }
@@ -460,7 +530,7 @@ mod tests {
                 },
             },
         };
-        schema_seal::testing::assert_struct_conforms(&spec, &rec);
+        schema_seal::testing::assert_struct_conforms(&test_record_spec(), &rec);
     }
 
     #[test]
@@ -538,8 +608,29 @@ mod tests {
                     }
                 })
             };
-            schema_seal::validate::validate_json_against_schema_strict(&spec, &good)
-                .unwrap_or_else(|e| panic!("{} fixture conforms: {e}", spec.id));
+            // Route through the production wrappers so every `OnceLock`
+            // initializer and strict/open binding is exercised here.
+            // `test_record` has no open wrapper (production never reads
+            // it open-world), so its open sanity check below builds a
+            // throwaway open validator for this spec only.
+            let strict = |v: &serde_json::Value| -> anyhow::Result<()> {
+                match spec.id.as_str() {
+                    "provenance" => validate_provenance_strict(v),
+                    "test_record" => validate_test_record_strict(v),
+                    other => panic!("unhandled spec id in fixture test: {other}"),
+                }
+            };
+            let open = |v: &serde_json::Value| -> anyhow::Result<()> {
+                match spec.id.as_str() {
+                    "provenance" => validate_provenance_open(v),
+                    "test_record" => schema_seal::Validator::open(&spec)
+                        .expect("spec validates")
+                        .validate(v)
+                        .map_err(anyhow::Error::from),
+                    other => panic!("unhandled spec id in fixture test: {other}"),
+                }
+            };
+            strict(&good).unwrap_or_else(|e| panic!("{} fixture conforms: {e}", spec.id));
             // Drop a required top-level field.
             let top_key = if spec.id == "provenance" {
                 "builder_version"
@@ -549,8 +640,7 @@ mod tests {
             let mut missing = good.clone();
             missing.as_object_mut().unwrap().remove(top_key);
             assert!(
-                schema_seal::validate::validate_json_against_schema_strict(&spec, &missing)
-                    .is_err(),
+                strict(&missing).is_err(),
                 "{}: missing {top_key} must fail",
                 spec.id
             );
@@ -562,8 +652,7 @@ mod tests {
                 wrong_type["tested_at_epoch"] = serde_json::json!("not-a-number");
             }
             assert!(
-                schema_seal::validate::validate_json_against_schema_strict(&spec, &wrong_type)
-                    .is_err(),
+                strict(&wrong_type).is_err(),
                 "{}: wrong type must fail",
                 spec.id
             );
@@ -574,11 +663,7 @@ mod tests {
             } else {
                 nulled["outcome"] = serde_json::Value::Null;
             }
-            assert!(
-                schema_seal::validate::validate_json_against_schema_strict(&spec, &nulled).is_err(),
-                "{}: null must fail",
-                spec.id
-            );
+            assert!(strict(&nulled).is_err(), "{}: null must fail", spec.id);
             // Missing nested table field (serde defaults would mask this on
             // the read path, so the raw validator must catch it).
             let mut nested = good.clone();
@@ -589,7 +674,7 @@ mod tests {
             };
             guest.remove("accel");
             assert!(
-                schema_seal::validate::validate_json_against_schema_strict(&spec, &nested).is_err(),
+                strict(&nested).is_err(),
                 "{}: missing nested accel must fail",
                 spec.id
             );
@@ -604,8 +689,7 @@ mod tests {
             };
             wim.push(serde_json::json!(7));
             assert!(
-                schema_seal::validate::validate_json_against_schema_strict(&spec, &bad_list)
-                    .is_err(),
+                strict(&bad_list).is_err(),
                 "{}: bad list element must fail",
                 spec.id
             );
@@ -617,7 +701,7 @@ mod tests {
                 serde_json::json!("leak"),
             );
             assert!(
-                schema_seal::validate::validate_json_against_schema_strict(&spec, &extra).is_err(),
+                strict(&extra).is_err(),
                 "{}: extra field must fail",
                 spec.id
             );
@@ -629,15 +713,14 @@ mod tests {
             };
             guest_obj.insert("sneaky".into(), serde_json::json!(1));
             assert!(
-                schema_seal::validate::validate_json_against_schema_strict(&spec, &nested_extra)
-                    .is_err(),
+                strict(&nested_extra).is_err(),
                 "{}: nested extra field must fail",
                 spec.id
             );
-            // Sanity: the open-world upstream validator still allows the
+            // Sanity: the open-world validator still allows the
             // extra field (proves the strict layer is what catches it).
             assert!(
-                schema_seal::validate::validate_json_against_schema(&spec, &extra).is_ok(),
+                open(&extra).is_ok(),
                 "{}: upstream must stay open-world",
                 spec.id
             );
@@ -653,18 +736,20 @@ mod tests {
             &all_specs(),
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
             "schemas",
+            ROLLING_LOCKFILES,
         );
     }
 
-    /// Dump code-derived specs to `schemas/<id>.v<version>.json`.
+    /// Dump code-derived specs to `schemas/<id>.schema.json` (rolling).
     /// `#[ignore]`d so a plain `cargo test` never rewrites the lockfiles
     /// the sibling tests are concurrently reading; run explicitly.
     #[test]
     #[ignore]
     fn dump_spec_json_for_cli() {
-        schema_seal::testing::dump_specs_to_dir(
+        schema_seal::dump_specs_to_dir(
             &all_specs(),
             &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("schemas"),
+            ROLLING_LOCKFILES,
         )
         .expect("dump specs");
     }

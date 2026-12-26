@@ -2,7 +2,7 @@
 [package]
 name = "windows-headless"
 authors = ["Jeremy Harris <jeremy.harris@zenosmosis.com>"]
-version = "0.3.9-alpha"
+version = "0.3.10-alpha"
 edition = "2024"
 description = "Provision an SSH-ready headless Windows 11 VM from a retail installer ISO in one command. Unattended setup, portable QEMU, no Docker."
 license = "MIT OR Apache-2.0"
@@ -30,7 +30,7 @@ png = "0.18"
 quick-xml = "0.42"
 reqwest = { version = "0.13.5", features = ["rustls", "stream", "json"] }
 russh = "0.66"
-schema-seal = "0.2.1"
+schema-seal = "0.5.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = { version = "0.11" }
@@ -39,6 +39,26 @@ tempfile = "3.27"
 tokio = { version = "1.53", features = ["process", "net", "time", "macros", "rt-multi-thread", "io-util", "io-std", "sync", "signal"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
+
+# OxDock release pipeline (see .github/workflows/release.yml):
+# the reusable generic-release workflow resolves what ships from
+# this table; with no release_oxfile its default Rust release
+# script reads it. The bin is feature-gated (`cli`), so build
+# args and the captured-usage command both enable it explicitly.
+[workspace.metadata.release]
+release_branch = "main"
+release_bins = ["windows-headless"]
+release_build_args = []
+release_usage_commands = [{ title = "windows-headless", command = "cargo run --locked -- --help" }]
+release_publish_crates_io = true
+release_github_release = true
+release_installer_variant = "generic"
+release_notes_addendum = """
+> [!NOTE]
+> Windows *host* installs are unproven. Please see the [tested](https://github.com/jzombie/windows-headless#tested) section of the README.
+>
+> `cargo install` and the install scripts use different locations: neither upgrades the other.
+"""
 
 [features]
 default = ["downloader"]
