@@ -40,6 +40,20 @@ tokio = { version = "1.53", features = ["process", "net", "time", "macros", "rt-
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
 
+# OxDock release pipeline (see .github/workflows/release.yml):
+# the reusable generic-release workflow resolves what ships from
+# this table; with no release_oxfile its default Rust release
+# script reads it. The bin is feature-gated (`cli`), so build
+# args and the captured-usage command both enable it explicitly.
+[workspace.metadata.release]
+release_branch = "main"
+release_bins = ["windows-headless"]
+release_build_args = []
+release_usage_commands = [{ title = "windows-headless", command = "cargo run --locked -- --help" }]
+release_publish_crates_io = true
+release_github_release = true
+release_installer_variant = "generic"
+
 [features]
 default = ["downloader"]
 downloader = [
