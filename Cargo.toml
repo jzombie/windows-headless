@@ -53,6 +53,12 @@ release_usage_commands = [{ title = "windows-headless", command = "cargo run --l
 release_publish_crates_io = true
 release_github_release = true
 release_installer_variant = "generic"
+release_notes_addendum = """
+> [!NOTE]
+> Windows *host* installs are unproven. Please see the [tested](https://github.com/jzombie/windows-headless#tested) section of the README.
+>
+> `cargo install` and the install scripts use different locations: neither upgrades the other.
+"""
 
 [features]
 default = ["downloader"]
