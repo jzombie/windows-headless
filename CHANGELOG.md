@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ## [0.3.10-alpha] - 2026-12-25
 
+### Added
+
+- [ci] Initial cross-platform binaries.
+
 ### Changed
 
 - Routine maintenance: updated dependencies to their latest compatible versions. No functional changes.
