@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/) and this project adheres to
  (or is loosely based on) Semantic Versioning.
 
+## [Unreleased]
+
+### Changed
+
+- Routine maintenance: updated dependencies to their latest compatible versions. No functional changes.
+
 ## [0.3.9-alpha] - 2026-12-15
 
 ### Added

@@ -120,11 +120,8 @@ impl TestRecord {
             provenance,
         };
         let v = serde_json::to_value(&record)?;
-        schema_seal::validate::validate_json_against_schema_strict(
-            &crate::schemas::test_record_spec(),
-            &v,
-        )
-        .map_err(|e| anyhow::anyhow!("test record violates locked schema: {e}"))?;
+        crate::schemas::validate_test_record_strict(&v)
+            .map_err(|e| anyhow::anyhow!("test record violates locked schema: {e}"))?;
         let path = PathBuf::from(Self::LOG);
         // Render the already-validated value: one struct serialization per
         // write, deterministic key order via `BTreeMap`.
@@ -153,11 +150,9 @@ impl TestRecord {
             .with_context(|| format!("read sidecar {}", path.display()))?;
         let raw: serde_json::Value = serde_json::from_str(&json)
             .with_context(|| format!("parse sidecar {}", path.display()))?;
-        schema_seal::validate::validate_json_against_schema(
-            &crate::schemas::provenance_spec(),
-            &raw,
-        )
-        .map_err(|e| anyhow::anyhow!("sidecar {} violates locked schema: {e}", path.display()))?;
+        crate::schemas::validate_provenance_open(&raw).map_err(|e| {
+            anyhow::anyhow!("sidecar {} violates locked schema: {e}", path.display())
+        })?;
         let prov: Provenance = serde_json::from_value(raw)
             .with_context(|| format!("parse sidecar {}", path.display()))?;
         Ok(prov)
@@ -357,11 +352,8 @@ impl Provenance {
         // matching spec bump errors here, not in CI. Strict (not open-world)
         // so undeclared new fields can't slip into the artifact.
         let v = serde_json::to_value(self)?;
-        schema_seal::validate::validate_json_against_schema_strict(
-            &crate::schemas::provenance_spec(),
-            &v,
-        )
-        .map_err(|e| anyhow::anyhow!("provenance violates locked schema: {e}"))?;
+        crate::schemas::validate_provenance_strict(&v)
+            .map_err(|e| anyhow::anyhow!("provenance violates locked schema: {e}"))?;
         let path = Self::sidecar_path(image);
         // Render the already-validated value: one struct serialization per
         // write, deterministic key order via `BTreeMap`.
