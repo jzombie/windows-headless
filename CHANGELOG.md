@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/) and this 
 
 ### Added
 
-- [ci] Initial cross-platform binaries.
+- [ci] Initial cross-platform binaries. See [releases](https://github.com/jzombie/windows-headless/releases).
 
 ### Changed
 
