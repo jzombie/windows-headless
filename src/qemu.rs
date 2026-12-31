@@ -1081,14 +1081,14 @@ mod tests {
         let fw_dir = tmp.path().join("qemu-portable/share/qemu");
         std::fs::create_dir_all(&fw_dir).unwrap();
         std::fs::write(fw_dir.join("edk2-aarch64-code.fd"), b"fake-code").unwrap();
-        std::fs::write(fw_dir.join("edk2-arm-vars.fd"), b"fake-vars").unwrap();
+        std::fs::write(fw_dir.join("edk2-aarch64-vars.fd"), b"fake-vars").unwrap();
         let p = HeadlessVmBuilder::new(WindowsVersion::Win11)
             .arch(Architecture::Arm64)
             .qemu_dir(tmp.path().join("qemu-portable"))
             .workdir(tmp.path().join("vm"));
         let (code, vars) = p.firmware().unwrap();
         assert_eq!(code, fw_dir.join("edk2-aarch64-code.fd"));
-        assert_eq!(vars, fw_dir.join("edk2-arm-vars.fd"));
+        assert_eq!(vars, fw_dir.join("edk2-aarch64-vars.fd"));
         assert!(p.require_firmware().is_ok());
 
         // VARS seeding: steady-state keeps guest NVRAM, install refreshes.

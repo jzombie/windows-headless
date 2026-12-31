@@ -54,7 +54,7 @@ impl Architecture {
                 ],
                 &["edk2-i386-vars.fd", "OVMF_VARS.fd"],
             ),
-            Architecture::Arm64 => (&["edk2-aarch64-code.fd"], &["edk2-arm-vars.fd"]),
+            Architecture::Arm64 => (&["edk2-aarch64-code.fd"], &["edk2-aarch64-vars.fd"]),
         }
     }
 
