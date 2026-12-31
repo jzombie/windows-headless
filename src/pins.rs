@@ -20,41 +20,41 @@ pub const RELEASE_REPO: &str = "jzombie/lab-qemu-portable";
 /// build identity (binaries, bundled libs, firmware as one unit).
 /// `run`/`install` use exactly this; `fetch-qemu` downloads exactly this
 /// unless `--qemu-tag` overrides for new-build testing.
-pub const QEMU_PORTABLE_TAG: &str = "qemu-v11.1.3";
+pub const QEMU_PORTABLE_TAG: &str = "qemu-v11.2.0";
 
 /// SHA-256 of the pinned QEMU portable archives at [`QEMU_PORTABLE_TAG`],
 /// per host-asset marker (see `MARKER_*` in [`crate::paths`]). Verified
-/// 2026-11-10 against the release `SHA256SUMS.txt`.
+/// 2026-12-31 against the release `SHA256SUMS.txt`.
 /// BUMP RULE: a new tag means new bytes — update all three alongside the tag.
 pub const QEMU_PORTABLE_SHA256_MACOS_ARM64: &str =
-    "a67a44e662105811ea4e9ecd9b5f8997420dcae6168860a12f8a8ca97372bf36";
+    "2a7a40120f66e1850f116612405e2f0c91b5b51018eb4f1abd730b5354898ced";
 pub const QEMU_PORTABLE_SHA256_LINUX_X86_64: &str =
-    "01c72e10bc05800fa21573347b0e4edd2f4bcc6fce0d071ddc303ccfd0a19e88";
+    "a38139684ce6560728383db11a53127bbe446bd9a4f2afc90db697f1d61c6dda";
 pub const QEMU_PORTABLE_SHA256_LINUX_AARCH64: &str =
-    "1b82edd1e4ac083ac363b8e28d27d631a2fd9902298df82c22735266031f1721";
+    "fd9ddda0d0a78bec71351184bfd0afd79af8dac4a1bf972594e88e974cf03b32";
 
 /// Pinned portable wimlib release, as a full release tag in
 /// [`RELEASE_REPO`] — never a bare version. Same contract as QEMU:
 /// rebuilds take suffixed tags, so the tag is the only unambiguous
 /// build identity. `build-media` uses exactly this; `fetch-wimlib`
 /// downloads exactly this unless `--wimlib-tag` overrides.
-pub const WIMLIB_PORTABLE_TAG: &str = "wimlib-v1.14.5-50";
+pub const WIMLIB_PORTABLE_TAG: &str = "wimlib-v1.14.5-67";
 
 /// SHA-256 of the pinned wimlib portable archives at
-/// [`WIMLIB_PORTABLE_TAG`], per host-asset marker. Verified 2026-11-10
+/// [`WIMLIB_PORTABLE_TAG`], per host-asset marker. Verified 2026-12-31
 /// against the release `SHA256SUMS.txt`. Same bump rule as QEMU.
 pub const WIMLIB_PORTABLE_SHA256_MACOS_ARM64: &str =
-    "2f73107dad9c2b63348fe5856488be236a4f483c0dd618ef5cf26ca9491c8686";
+    "1aa20b7418037a14006fbb519e192afc105b7a8f2e5524b1ff2ccf746e0803fe";
 pub const WIMLIB_PORTABLE_SHA256_LINUX_X86_64: &str =
-    "1f1497f6e8ae5f35c2cae247d496ab7985e64f6ff7bc3a7c5bb589a2d5f53360";
+    "e2d50c852acad8244a46fb40fe18581271f3bbbe66a3c1535e768b3cdab22637";
 pub const WIMLIB_PORTABLE_SHA256_LINUX_AARCH64: &str =
-    "8fd1c8de44950be2476f1d196008f4fe132fc5a66ca27b8ce1ac37c2c463df68";
+    "3f2db7166fe61bdcc58d333be0afe956b3cb48190fb4e8f8683674d1f25eb0d2";
 
 /// Vendored virtio-win driver pack release tag.
-pub const DRIVERS_RELEASE_TAG: &str = "drivers-20261109";
+pub const DRIVERS_RELEASE_TAG: &str = "drivers-20261228";
 
 /// SHA-256 of `virtio-win.iso` at [`DRIVERS_RELEASE_TAG`]. Verified
-/// 2026-11-10 against the release `virtio-win.iso.sha256` sidecar
+/// 2026-12-31 against the release `virtio-win.iso.sha256` sidecar
 /// (identical bytes to the previous pack — tag-only bump).
 /// BUMP RULE: a new drivers tag means new bytes — update alongside the tag.
 /// (The live sidecar is still fetched and must match this pin: a forged

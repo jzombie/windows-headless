@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/) and this project adheres to
  (or is loosely based on) Semantic Versioning.
 
+## [Unreleased]
+
+### Changed
+
+- Portable QEMU `qemu-v11.1.3` → `qemu-v11.2.0` (SHA-256 pins refreshed).
+- Portable wimlib `wimlib-v1.14.5-50` → `wimlib-v1.14.5-67` (SHA-256 pins refreshed).
+- virtio-win driver pack `drivers-20261109` → `drivers-20261228` (identical ISO bytes, tag-only bump).
+- Routine maintenance: updated dependencies to their latest compatible versions. No functional changes.
+
 ## [0.3.10-alpha] - 2026-12-25
 
 ### Added
