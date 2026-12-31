@@ -27,7 +27,7 @@ interprocess = { version = "2.4.4", features = ["tokio"] }
 isomage = "2.1"
 liblzma = "0.4"
 png = "0.18"
-quick-xml = "0.42"
+quick-xml = "0.43"
 reqwest = { version = "0.13.5", features = ["rustls", "stream", "json"] }
 russh = "0.67"
 schema-seal = "0.5.0"
