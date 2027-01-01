@@ -1,0 +1,14 @@
+name: Setup oxdock-render
+description: >-
+  Install the precompiled oxdock-render binary via the upstream setup
+  action, pinned by commit SHA to the v0.62.0-alpha release. Shared
+  by docs-freshness.yml and canary.yml so the renderer pin cannot
+  drift between them; bump the SHA and version here together with
+  local oxdock-render upgrades.
+runs:
+  using: composite
+  steps:
+    - uses: jzombie/rust-oxdock@c85b58048868421f962bc11af791d46133f10fb3 # v0.62.0-alpha
+      with:
+        product: oxdock-render
+        version: v0.62.0-alpha

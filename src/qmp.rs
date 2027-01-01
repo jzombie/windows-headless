@@ -18,7 +18,10 @@ pub struct QmpClient {
 }
 
 impl QmpClient {
-    pub async fn connect(path: &str) -> Result<Self> {
+    /// Sole constructor is [`QmpEndpoint::connect`] (same module):
+    /// private so no caller can connect unserialized on the
+    /// single-client QMP socket.
+    async fn connect(path: &str) -> Result<Self> {
         let stream = crate::ipc::connect(path).await?;
         let (rh, wh) = tokio::io::split(stream);
         let (tx, rx) = mpsc::unbounded_channel();
@@ -173,6 +176,17 @@ impl QmpClient {
             .ok_or_else(|| anyhow::anyhow!("unparseable query-status: {res}"))
     }
 
+    /// Total read+write bytes over all top-level block devices
+    /// (`query-blockstats`). Structured JSON with stable field names,
+    /// so this stays correct across QEMU versions whose
+    /// HMP `info blockstats` text layout changes (11.2 did).
+    pub async fn query_blockstats_total(&mut self) -> Result<u64> {
+        let res = self
+            .execute(json!({ "execute": "query-blockstats" }))
+            .await?;
+        sum_blockstats(&res).ok_or_else(|| anyhow::anyhow!("unparseable query-blockstats: {res}"))
+    }
+
     /// Resume a paused VM. No-op against a running one is an error from
     /// QEMU, so callers check [`QmpClient::query_vm_status`] first.
     pub async fn resume_vm(&mut self) -> Result<()> {
@@ -254,6 +268,75 @@ impl QmpClient {
     }
 }
 
+/// One VM's QMP endpoint: socket path plus the mutex serializing
+/// sessions on it (QEMU's QMP socket serves one client at a time).
+/// The lock is private and only ever taken by [`QmpEndpoint::connect`],
+/// so serialization holds by construction — there is no call site
+/// that can connect without it. Cloning shares the lock (same VM);
+/// retargeting to a different socket requires a fresh endpoint
+/// (`QmpEndpoint::new`), never a clone with a swapped path.
+#[derive(Debug, Clone)]
+pub struct QmpEndpoint {
+    socket: String,
+    lock: std::sync::Arc<tokio::sync::Mutex<()>>,
+}
+
+/// A live QMP session holding the endpoint lock: socket close and
+/// lock release happen together on drop (client field drops first),
+/// so the next session never races a half-closed socket.
+pub struct QmpSession {
+    client: QmpClient,
+    _guard: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl std::ops::Deref for QmpSession {
+    type Target = QmpClient;
+    fn deref(&self) -> &QmpClient {
+        &self.client
+    }
+}
+
+impl std::ops::DerefMut for QmpSession {
+    fn deref_mut(&mut self) -> &mut QmpClient {
+        &mut self.client
+    }
+}
+
+impl QmpEndpoint {
+    pub fn new(socket: impl Into<String>) -> Self {
+        Self {
+            socket: socket.into(),
+            lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+        }
+    }
+
+    /// Socket path / named-pipe name for this endpoint.
+    pub fn socket(&self) -> &str {
+        &self.socket
+    }
+
+    /// Same underlying lock? (Identity test for the retarget rule:
+    /// clones of one endpoint share; distinct endpoints never do.)
+    #[cfg(test)]
+    pub(crate) fn shares_lock_with(&self, other: &QmpEndpoint) -> bool {
+        std::sync::Arc::ptr_eq(&self.lock, &other.lock)
+    }
+
+    /// Open a session, waiting for any current one to finish first.
+    /// Unbounded by itself: a caller that needs a bound must wrap
+    /// the *whole* session use (connect + RPCs) in one
+    /// `tokio::time::timeout`, so expiry drops the session and
+    /// releases the lock instead of wedging every later caller.
+    pub async fn connect(&self) -> Result<QmpSession> {
+        let guard = self.lock.clone().lock_owned().await;
+        let client = QmpClient::connect(&self.socket).await?;
+        Ok(QmpSession {
+            client,
+            _guard: guard,
+        })
+    }
+}
+
 /// Pure payload builders (unit-testable without a live VM).
 pub fn blockdev_snapshot_payload(node: &str, overlay: &str) -> Json {
     json!({
@@ -286,6 +369,46 @@ pub fn send_keys_payload(keys: &[&str]) -> Json {
     })
 }
 
+/// Sum `stats.rd_bytes + stats.wr_bytes` over top-level
+/// `query-blockstats` entries. Without `query-nodes: true` every
+/// top-level `return` element is already a top-level block backend;
+/// child protocol/format layers live only under nested `parent` /
+/// `backing`, which are deliberately not recursed into — counting them
+/// would double-count the same I/O.
+///
+/// `device` alone is not a valid discriminator: in QAPI `BlockStats`
+/// it is optional — `-blockdev` drives either omit it (carrying
+/// `qdev` / `node-name` instead) or emit `"device": ""`. An entry
+/// counts when any of `device` / `qdev` / `node-name` is a non-empty
+/// string. `None` when no identified entry carries counters
+/// (unparseable/empty shape).
+pub fn sum_blockstats(res: &Json) -> Option<u64> {
+    let arr = res.get("return")?.as_array()?;
+    let mut total = 0u64;
+    let mut found = false;
+    for entry in arr {
+        let identified = ["device", "qdev", "node-name"].iter().any(|k| {
+            entry
+                .get(*k)
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| !s.is_empty())
+        });
+        if !identified {
+            continue;
+        }
+        let Some(stats) = entry.get("stats") else {
+            continue;
+        };
+        for key in ["rd_bytes", "wr_bytes"] {
+            if let Some(n) = stats.get(key).and_then(|v| v.as_u64()) {
+                total = total.saturating_add(n);
+                found = true;
+            }
+        }
+    }
+    found.then_some(total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,6 +424,39 @@ mod tests {
         assert_eq!(k["execute"], "send-key");
         assert_eq!(k["arguments"]["keys"][0]["type"], "qcode");
         assert_eq!(k["arguments"]["keys"][0]["data"], "ret");
+    }
+
+    #[test]
+    fn blockstats_sum_top_level_only() {
+        // Shape captured from QEMU 11.2 query-blockstats: top-level
+        // device entries carry stats; parent.stats is the child layer
+        // and must not be counted (same I/O twice).
+        let res = json!({"return": [
+            {"device": "hd0", "stats": {"rd_bytes": 1048576, "wr_bytes": 524288},
+             "parent": {"stats": {"rd_bytes": 1048576, "wr_bytes": 524288}}},
+            {"device": "floppy0", "stats": {"rd_bytes": 100, "wr_bytes": 0}},
+            // -blockdev drive: `device` omitted, identified by node-name/qdev.
+            {"node-name": "#block42", "qdev": "/machine/virtio-blk-pci0",
+             "stats": {"rd_bytes": 200, "wr_bytes": 50}},
+            // -blockdev drive: empty `device`, identified by node-name.
+            {"device": "", "node-name": "#block43",
+             "stats": {"rd_bytes": 7, "wr_bytes": 3}},
+            // No identifier at all: not a backend we can attribute.
+            {"stats": {"rd_bytes": 9999, "wr_bytes": 9999}},
+            {"device": "nostats"}
+        ]});
+        assert_eq!(
+            sum_blockstats(&res),
+            Some(1048576 + 524288 + 100 + 200 + 50 + 7 + 3)
+        );
+        assert_eq!(sum_blockstats(&json!({"return": []})), None);
+        assert_eq!(sum_blockstats(&json!({})), None);
+        assert_eq!(
+            sum_blockstats(
+                &json!({"return": [{"device": "hd0", "stats": {"rd_bytes": 0, "wr_bytes": 0}}]})
+            ),
+            Some(0)
+        );
     }
 
     #[test]

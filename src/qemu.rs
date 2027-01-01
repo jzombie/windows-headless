@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use tokio::process::{Child, Command};
 
-use crate::qmp::QmpClient;
+use crate::qmp::{QmpEndpoint, QmpSession};
 use crate::ssh;
 use crate::storage::DiskManager;
 use crate::timeouts;
@@ -126,7 +126,11 @@ pub struct HeadlessVmBuilder {
     /// `-display` backend (`none`, `cocoa`, `gtk`, or `vnc=<spec>`).
     pub display: Display,
     pub monitor_socket: String,
-    pub qmp_socket: String,
+    /// This VM's QMP endpoint (socket + session lock, encapsulated so
+    /// no caller can connect unserialized). Private: retargeting goes
+    /// through [`HeadlessVmBuilder::qmp_socket`] / `workdir()`, which
+    /// re-mint the endpoint for the new socket.
+    qmp: QmpEndpoint,
     /// Guest serial log path (per-VM, next to the disk — never `/tmp`).
     /// Re-resolved by [`HeadlessVmBuilder::workdir`]; set explicitly only
     /// after `workdir()`.
@@ -161,10 +165,10 @@ impl HeadlessVmBuilder {
                 std::path::Path::new("."),
                 crate::ipc::MON_SOCK_NAME,
             ),
-            qmp_socket: crate::ipc::vm_endpoint(
+            qmp: QmpEndpoint::new(crate::ipc::vm_endpoint(
                 std::path::Path::new("."),
                 crate::ipc::QMP_SOCK_NAME,
-            ),
+            )),
             serial_log: crate::ipc::vm_endpoint(
                 std::path::Path::new("."),
                 crate::ipc::SERIAL_LOG_NAME,
@@ -225,8 +229,16 @@ impl HeadlessVmBuilder {
         self.monitor_socket = s.into();
         self
     }
+    /// This VM's QMP endpoint (socket + serialization lock). Cloning
+    /// the builder clones the endpoint (same lock, same VM);
+    /// `workdir()` / the `qmp_socket()` setter re-mint it.
+    pub fn qmp_endpoint(&self) -> &QmpEndpoint {
+        &self.qmp
+    }
+
     pub fn qmp_socket(mut self, s: impl Into<String>) -> Self {
-        self.qmp_socket = s.into();
+        // Retarget = new endpoint: the old lock guarded the old socket.
+        self.qmp = QmpEndpoint::new(s);
         self
     }
     pub fn unattend_dir(mut self, d: PathBuf) -> Self {
@@ -250,7 +262,9 @@ impl HeadlessVmBuilder {
         // Endpoints follow the VM dir (per-VM sockets, never /tmp):
         // explicit socket setters apply after workdir(), not before.
         self.monitor_socket = crate::ipc::vm_endpoint(&d, crate::ipc::MON_SOCK_NAME);
-        self.qmp_socket = crate::ipc::vm_endpoint(&d, crate::ipc::QMP_SOCK_NAME);
+        // Retarget = new endpoint: a clone aimed at a different VM dir
+        // must not keep serializing against the template VM's lock.
+        self.qmp = QmpEndpoint::new(crate::ipc::vm_endpoint(&d, crate::ipc::QMP_SOCK_NAME));
         self.serial_log = crate::ipc::vm_endpoint(&d, crate::ipc::SERIAL_LOG_NAME);
         self.workdir = d;
         self
@@ -509,7 +523,7 @@ impl HeadlessVmBuilder {
         a.push("-monitor".into());
         a.push(crate::ipc::qemu_arg(&self.monitor_socket));
         a.push("-qmp".into());
-        a.push(crate::ipc::qemu_arg(&self.qmp_socket));
+        a.push(crate::ipc::qemu_arg(self.qmp.socket()));
         a
     }
 
@@ -584,7 +598,7 @@ impl HeadlessVmBuilder {
         a.push("-monitor".into());
         a.push(crate::ipc::qemu_arg(&self.monitor_socket));
         a.push("-qmp".into());
-        a.push(crate::ipc::qemu_arg(&self.qmp_socket));
+        a.push(crate::ipc::qemu_arg(self.qmp.socket()));
         a
     }
 
@@ -674,7 +688,7 @@ impl HeadlessVmBuilder {
     /// preflights that case separately). Without this QEMU's bind fails
     /// on the leftover file even though no process holds the port.
     async fn clear_stale_sockets(&self) {
-        for sock in [&self.monitor_socket, &self.qmp_socket] {
+        for sock in [self.monitor_socket.as_str(), self.qmp.socket()] {
             // Never unlink a live endpoint (a running VM's socket): only
             // stale files go. Named pipes aren't fs entries (no-op there).
             if !crate::ipc::endpoint_alive(sock).await {
@@ -782,8 +796,16 @@ impl HeadlessVm {
         ssh::wait_for_ssh(&self.builder.ssh_host, self.builder.ssh_port, timeout).await
     }
 
-    pub async fn qmp(&self) -> Result<QmpClient> {
-        QmpClient::connect(&self.builder.qmp_socket).await
+    /// This VM's QMP endpoint (socket + serialization lock).
+    pub fn qmp_endpoint(&self) -> &QmpEndpoint {
+        self.builder.qmp_endpoint()
+    }
+
+    /// Open a serialized QMP session on this VM's endpoint: the lock
+    /// is held for the session's lifetime, so no caller can race
+    /// another QMP client on the single-client socket.
+    pub async fn qmp(&self) -> Result<QmpSession> {
+        self.builder.qmp_endpoint().connect().await
     }
 
     pub async fn snapshot_live(&self, overlay: &str) -> Result<()> {
@@ -1081,14 +1103,14 @@ mod tests {
         let fw_dir = tmp.path().join("qemu-portable/share/qemu");
         std::fs::create_dir_all(&fw_dir).unwrap();
         std::fs::write(fw_dir.join("edk2-aarch64-code.fd"), b"fake-code").unwrap();
-        std::fs::write(fw_dir.join("edk2-arm-vars.fd"), b"fake-vars").unwrap();
+        std::fs::write(fw_dir.join("edk2-aarch64-vars.fd"), b"fake-vars").unwrap();
         let p = HeadlessVmBuilder::new(WindowsVersion::Win11)
             .arch(Architecture::Arm64)
             .qemu_dir(tmp.path().join("qemu-portable"))
             .workdir(tmp.path().join("vm"));
         let (code, vars) = p.firmware().unwrap();
         assert_eq!(code, fw_dir.join("edk2-aarch64-code.fd"));
-        assert_eq!(vars, fw_dir.join("edk2-arm-vars.fd"));
+        assert_eq!(vars, fw_dir.join("edk2-aarch64-vars.fd"));
         assert!(p.require_firmware().is_ok());
 
         // VARS seeding: steady-state keeps guest NVRAM, install refreshes.
@@ -1113,5 +1135,66 @@ mod tests {
         assert!(pf[0].contains("edk2-aarch64-code.fd"));
         assert!(pf[1].contains("vm/VARS.fd"));
         assert!(!pf[1].contains("readonly"));
+    }
+
+    #[test]
+    fn firmware_arm64_vars_fallback_and_precedence() {
+        // QEMU 11.2 renamed edk2-arm-vars.fd -> edk2-aarch64-vars.fd; both
+        // names must resolve (aarch64 first) so pinned 11.2 trees,
+        // explicit <= 11.1 --qemu-dir trees, and system QEMU all boot.
+        let resolve = |vars: &[&str]| {
+            let tmp = tempfile::tempdir().unwrap();
+            let fw_dir = tmp.path().join("qemu-portable/share/qemu");
+            std::fs::create_dir_all(&fw_dir).unwrap();
+            std::fs::write(fw_dir.join("edk2-aarch64-code.fd"), b"code").unwrap();
+            for v in vars {
+                std::fs::write(fw_dir.join(v), b"vars").unwrap();
+            }
+            let p = HeadlessVmBuilder::new(WindowsVersion::Win11)
+                .arch(Architecture::Arm64)
+                .qemu_dir(tmp.path().join("qemu-portable"))
+                .workdir(tmp.path().join("vm"));
+            p.firmware()
+                .unwrap()
+                .1
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        };
+        assert_eq!(resolve(&["edk2-aarch64-vars.fd"]), "edk2-aarch64-vars.fd");
+        assert_eq!(resolve(&["edk2-arm-vars.fd"]), "edk2-arm-vars.fd");
+        assert_eq!(
+            resolve(&["edk2-aarch64-vars.fd", "edk2-arm-vars.fd"]),
+            "edk2-aarch64-vars.fd"
+        );
+    }
+
+    #[test]
+    fn qmp_endpoint_retarget_remints_lock() {
+        // Cloning a template builder and retargeting each clone to a
+        // different workdir must not alias one QMP lock across two
+        // VMs (false contention + spurious sampling timeouts), while
+        // handles derived from the same configured builder share it.
+        let base = HeadlessVmBuilder::new(WindowsVersion::Win11);
+        let a = base.clone().workdir(PathBuf::from("/tmp/vm-a"));
+        let b = base.clone().workdir(PathBuf::from("/tmp/vm-b"));
+        assert_ne!(a.qmp_endpoint().socket(), b.qmp_endpoint().socket());
+        assert!(!a.qmp_endpoint().shares_lock_with(b.qmp_endpoint()));
+        // Same configured builder: clone + endpoint clone share.
+        assert!(
+            a.qmp_endpoint()
+                .shares_lock_with(&a.clone().qmp_endpoint().clone())
+        );
+        assert!(a.qmp_endpoint().shares_lock_with(&a.qmp_endpoint().clone()));
+        // An untouched clone shares (same VM, same socket).
+        assert!(
+            base.qmp_endpoint()
+                .shares_lock_with(&base.clone().qmp_endpoint().clone())
+        );
+        // The socket setter is the other retarget path: re-mint too.
+        let c = a.clone().qmp_socket("/tmp/other.qmp");
+        assert_eq!(c.qmp_endpoint().socket(), "/tmp/other.qmp");
+        assert!(!a.qmp_endpoint().shares_lock_with(c.qmp_endpoint()));
     }
 }
