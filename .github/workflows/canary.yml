@@ -151,10 +151,7 @@ jobs:
       # table is a trust statement, and the diff (ISO name, commit,
       # result) deserves a glance before it becomes the project's word.
       - name: Install oxdock-render
-        uses: jzombie/rust-oxdock@c85b58048868421f962bc11af791d46133f10fb3 # v0.62.0-alpha
-        with:
-          product: oxdock-render
-          version: v0.62.0-alpha
+        uses: ./.github/actions/setup-oxdock-render
 
       - name: Fold TESTED.md into README.md
         run: oxdock-render --root .
