@@ -46,7 +46,7 @@ tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
 # script reads it. The bin is feature-gated (`cli`), so build
 # args and the captured-usage command both enable it explicitly.
 [workspace.metadata.release]
-release_branch = "main"
+release_branch = "pre-release"
 release_bins = ["windows-headless"]
 release_build_args = []
 release_usage_commands = [{ title = "windows-headless", command = "cargo run --locked -- --help" }]
@@ -59,6 +59,18 @@ release_notes_addendum = """
 >
 > `cargo install` and the install scripts use different locations: neither upgrades the other.
 """
+
+[workspace.metadata.promotion_gate]
+staging_branch = "pre-release"
+target_branch = "main"
+required_checks = [
+    "verify",
+    "docs-freshness",
+    "udeps",
+    "lint (linux tools)",
+    "lint (miri cfg)",
+    "lint (windows runner)",
+]
 
 [features]
 default = ["downloader"]

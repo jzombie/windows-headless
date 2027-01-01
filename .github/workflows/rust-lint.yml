@@ -1,6 +1,9 @@
 name: rust-lint
 
-on: [pull_request]
+on:
+  pull_request:
+  push:
+    branches: [pre-release]
 
 permissions:
   contents: read

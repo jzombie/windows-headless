@@ -5,8 +5,9 @@
 # release script builds the `windows-headless` bin,
 # captures its `--help` output into the release notes, publishes
 # to crates.io, and tags `v<version>` with a GitHub Release.
-# Real publishes dispatch from `main` (release_branch); preview
-# dispatches stop after resolve and publish nothing.
+# Real publishes dispatch from `pre-release` (release_branch, the
+# staging branch like term-wm/oxdock); preview dispatches stop
+# after resolve and publish nothing.
 #
 # One-time repo setup (settings, not code): the `release`
 # environment, read-and-write workflow permissions for direct
@@ -32,7 +33,7 @@ on:
         default: false
         type: boolean
       staging_branch:
-        description: "Staging branch real publishes dispatch from (defaults to the resolve output, else main)"
+        description: "Staging branch real publishes dispatch from (defaults to the resolved release branch)"
         required: false
         default: ""
         type: string

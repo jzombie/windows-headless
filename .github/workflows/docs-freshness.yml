@@ -12,7 +12,7 @@ name: docs-freshness
 
 on:
   push:
-    branches: [main]
+    branches: [main, pre-release]
   pull_request:
   workflow_dispatch:
 
