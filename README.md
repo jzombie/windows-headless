@@ -131,6 +131,13 @@ Watch:
 - Dead boots terminate with a diagnosis block: latest frame path, screen
   state, last serial line, firmware reboot count.
 
+Extra subcommands not shown in `--help` (`install`, `setup`, `build-media`,
+`fetch-*`, `gen`, `report`, `overlay`, `stop`, `guest`) can be invoked by name
+for stage-by-stage debugging.
+
+Also a Rust library: thin CLI over exported `VmConfig`, `HeadlessVmBuilder`,
+`DiskManager`.
+
 ## Where things live
 
 QEMU, wimlib, and virtio-win download from
@@ -163,25 +170,18 @@ services. (With per-group overrides set, delete each directory instead.)
 
 ## Drivers
 
-One third-party driver, from the pinned virtio-win ISO. Installed automatically
-during Setup: the specialize pass runs `pnputil /add-driver ... /install` off
-the staged media.
+**You don't need to download or install any drivers yourself.** The tool
+handles everything automatically during setup.
 
-- **Network: Red Hat VirtIO NetKVM** (`NetKVM/w11/<arch>`). Guest NIC is
-  `virtio-net-pci`; without this driver the guest has no network, hence no SSH.
-
-Remainder inbox:
-
-- **Storage: none.** NVMe disk on Windows' built-in `stornvme`. No `viostor`.
-- **GPU: none.** `ramfb` framebuffer for VNC and screenshots. No virtio-gpu,
-  QXL, or vendor driver. Software rendering only.
-
-No automated driver upgrades; update manually in the guest if needed. Adopting
-newly pinned drivers requires a media rebuild and a reinstall from scratch.
-
-Hidden debug tier (`install`, `setup`, `build-media`, `fetch-*`, `gen`, `report`, `overlay`, `stop`, `guest`): absent from `--help`, invocable by name for stage-by-stage forensics.
-
-> Also a Rust library: thin CLI over exported `VmConfig`, `HeadlessVmBuilder`, `DiskManager`.
+- **Network (automatic):** one third-party driver is installed behind the
+  scenes: Red Hat's VirtIO NetKVM. Without it the guest has no network, so
+  SSH would not work.
+- **Disk and display (built in):** storage and graphics use standard drivers
+  already built into Windows. Graphics are software-rendered only: fine for
+  VNC and screenshots, not for GPU-accelerated apps.
+- **Driver updates (manual, if ever):** that network driver is never
+  auto-updated. To use a newer one, update it manually inside Windows, or
+  rebuild the VM from scratch.
 
 ## Snapshots
 
