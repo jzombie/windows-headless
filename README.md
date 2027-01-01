@@ -69,7 +69,7 @@ Windows (PowerShell):
 irm https://github.com/jzombie/windows-headless/releases/latest/download/install.ps1 | iex
 ```
 
-> [!NOTE]
+> [!WARNING]
 > Windows *host* installs are unproven. Please see the [tested](#tested) section of the README.
 
 <details>
@@ -100,7 +100,7 @@ cache instead.
 
 ### Run
 
-> [!NOTE]
+> [!TIP]
 > First install: use all defaults (tune after).
 
 ```sh
