@@ -2,7 +2,7 @@ name: Test Headless Windows Pipeline
 
 on:
   push:
-    branches: [main]
+    branches: [main, pre-release]
   pull_request:
 
 permissions:
