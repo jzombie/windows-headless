@@ -66,7 +66,7 @@ curl -fsSL https://github.com/jzombie/windows-headless/releases/download/v0.4.0-
 Windows (PowerShell):
 
 ```powershell
-irm https://github.com/jzombie/windows-headless/releases/download/v0.4.0-alpha/install.ps1 | iex
+powershell -c "(irm https://github.com/jzombie/windows-headless/releases/download/v0.4.0-alpha/install.ps1) | iex"
 ```
 
 > [!WARNING]
