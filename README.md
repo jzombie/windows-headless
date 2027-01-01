@@ -20,6 +20,21 @@ Output: SSH shell running Windows 11.
 
 Frames are captured headless by the installer itself, only during install. See [Where things live](#where-things-live).
 
+**Contents**
+
+- [Prerequisites](#prerequisites)
+- [Commands](#commands)
+  - [Install](#install)
+- [Where things live](#where-things-live)
+- [Drivers](#drivers)
+- [Snapshots](#snapshots)
+- [Tested](#tested)
+- [Not tested](#not-tested)
+- [Download Integrity & Security](#download-integrity--security)
+- [Troubleshooting](#troubleshooting)
+- [License](#license)
+
+
 **STATUS: ALPHA (rock-solid and very performant on macOS [Apple Silicon M1+]; older Intel processors running Linux [circa-2015] work well, but have sometimes struggled with initial SSH handoff).**  
 
 [Tested](#tested) on macOS (Apple Silicon) and Linux (amd64, arm64). Intel Macs unsupported. Windows hosts [untested](#not-tested). See [Troubleshooting](#troubleshooting) on failure.
@@ -36,21 +51,6 @@ QEMU, wimlib, and virtio-win builds come from
 [lab-qemu-portable](https://github.com/jzombie/lab-qemu-portable): portable
 zero-install binaries for Windows, Linux, and macOS. Downloaded and
 SHA-256-verified into the cache on first run.
-
-**Contents**
-
-- [Prerequisites](#prerequisites)
-- [Commands](#commands)
-  - [Install](#install)
-- [Where things live](#where-things-live)
-- [Drivers](#drivers)
-- [Snapshots](#snapshots)
-- [Tested](#tested)
-- [Not tested](#not-tested)
-- [Download Integrity & Security](#download-integrity--security)
-- [Troubleshooting](#troubleshooting)
-- [License](#license)
-
 
 ## Prerequisites
 
