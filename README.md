@@ -10,7 +10,7 @@ Output: SSH shell running Windows 11.
 
 ![ssh shell on mac](assets/win-ssh-on-mac.png)
 
-[Setup](#commands): clone, then run. Provisions a real VM in-process, unattended. No daemon, no GUI, no host packages, no Docker, no nested virtualization.
+[Setup](#commands): install, then run. Provisions a real VM in-process, unattended. No daemon, no GUI, no host packages, no Docker, no nested virtualization.
 
 | Installer 16% | Installer 56% | Installer 94% | Reboot (TianoCore) | Lock/idle (SSH-ready) |
 |---|---|---|---|---|
@@ -24,10 +24,9 @@ Frames are captured headless by the installer itself, only during install. See [
 
 [Tested](#tested) on macOS (Apple Silicon) and Linux (amd64, arm64). Intel Macs unsupported. Windows hosts [untested](#not-tested). See [Troubleshooting](#troubleshooting) on failure.
 
-> Requires a Rust toolchain (`cargo` 1.85+ via [rustup](https://rustup.rs)).
 > Remaining dependencies download automatically on first run and execute from
-> the cache. Host stays clean. Source-only distribution: commands below build
-> via `cargo` first.
+> the cache. Host stays clean. See [Install](#commands): the prebuilt binary
+> needs no Rust toolchain.
 >
 > First install: use all defaults. A green default install separates pipeline
 > faults from configuration faults. Tune after. Artifact locations:
@@ -46,33 +45,69 @@ SHA-256-verified into the cache on first run.
   [amd64](https://www.microsoft.com/en-us/software-download/windows11) /
   [arm64](https://www.microsoft.com/en-us/software-download/windows11arm64)).
   Guest arch must match host arch.
-- [Rust toolchain](https://rust-lang.org/tools/install/) (`cargo` 1.85+).
-  Everything else downloads on first run.
+
+That’s everything for the prebuilt binary: no Rust toolchain or other host
+packages needed (see [Install](#commands)). Everything else downloads on
+first run. Rust appears only in that section’s collapsed
+build-from-source details.
 
 ## Commands
 
-Clone first. Running from the checkout keeps the cache in `./.cache`,
-gitignored next to the tree:
+### Install
+
+**Prebuilt binary (no Rust needed).** From the
+[latest release](https://github.com/jzombie/windows-headless/releases/latest):
+
+Linux/macOS:
+
+```sh
+curl -fsSL https://github.com/jzombie/windows-headless/releases/latest/download/install.sh | bash
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://github.com/jzombie/windows-headless/releases/latest/download/install.ps1 | iex
+```
+
+> [!NOTE]
+> Windows *host* installs are unproven. Please see the [tested](#tested) section of the README.
+>
+> `cargo install` and the install scripts use different locations: neither upgrades the other.
+
+<details>
+<summary><strong>Building from source / Cargo install (needs Rust 1.85+)</strong></summary>
+
+Get Rust via [rustup](https://rustup.rs), then either install from the Cargo
+registry:
+
+```sh
+cargo install windows-headless
+```
+
+or clone the repo and use `cargo run --release --` in place of
+`windows-headless` in the commands below:
 
 ```sh
 git clone https://github.com/jzombie/windows-headless
 cd windows-headless
 ```
 
-> _From the Cargo registry instead: `cargo install windows-headless`, then use
-`windows-headless` in place of `cargo run --release --` below. Installed
-runs use the OS user cache instead of `./.cache`._
+Runs from a checkout keep the cache in `./.cache` (gitignored, next to the
+tree); installed binaries (prebuilt or `cargo install`) use the OS user
+cache instead.
+
+</details>
 
 ```sh
 # Build the installer, boot the VM, drop into the guest shell over SSH.
 # Interactive terminals land in the shell; piped/CI runs supervise instead
 # (--shell / --shell=false forces either way).
-# Always --release. Debug builds slow every status tick.
-cargo run --release -- run --win-iso <PATH_TO_WIN_ISO>
+windows-headless run --win-iso <PATH_TO_WIN_ISO>
 
 # Or split: build once, boot on demand.
-cargo run --release -- build --win-iso <PATH_TO_WIN_ISO>
-cargo run --release -- run
+windows-headless build --win-iso <PATH_TO_WIN_ISO>
+windows-headless run
 ```
 
 Docker-style sizing: `--memory 8g --cpus 8 --disk-size 128g`
@@ -156,13 +191,13 @@ next boot in Recovery.
 
 ```sh
 # Terminal 1: boot and leave it running (`run` blocks).
-cargo run --release -- run
+windows-headless run
 ```
 
 ```sh
 # Terminal 2: re-take golden from the running guest (verifies shell, clean
 # shutdown, snapshot). Next `run` resumes the new state.
-cargo run --release -- snapshot
+windows-headless snapshot
 ```
 
 Live resume (experimental) also saves RAM: `run --live` restores the
@@ -170,19 +205,19 @@ running guest with no boot.
 
 ```sh
 # Terminal 1: boot and leave it running.
-cargo run --release -- run
+windows-headless run
 ```
 
 ```sh
 # Terminal 2: save live state (brief guest stun; guest keeps running).
-cargo run --release -- snapshot --live
+windows-headless snapshot --live
 ```
 
 ```sh
 # Stop the guest first (Ctrl-C terminal 1, or `stop`), then resume with no boot.
 # A missing piece (overlay, VARS backup, migration stream) fails loudly
 # rather than booting a half-state.
-cargo run --release -- run --live
+windows-headless run --live
 ```
 
 Golden and live coexist as separate sidecars; `run` selects by flag. Plain
@@ -206,7 +241,7 @@ unless live measures faster.
 
 ## Tested
 
-Proven installs, logged automatically by `install` to [tested-isos.jsonl](./tested-isos.jsonl) (`*` = built from a dirty tree). Regenerate with `cargo run --release -- report --readme README.md`.
+Proven installs, logged automatically by `install` to [tested-isos.jsonl](./tested-isos.jsonl) (`*` = built from a dirty tree). Regenerate with `windows-headless report --readme README.md`.
 
 <!-- TESTED-BEGIN -->
 | Date | ISO | Arch | Accel | Host | QEMU | wimlib | virtio | Commit | Result |
@@ -265,7 +300,7 @@ Provisioning downloads third-party binaries. Hash enforcement:
 
 *Trust root for auto-downloaded components: `src/pins.rs`.* Hash mismatch aborts. Custom URLs (e.g. `--virtio-iso-url`) rely on TLS alone unless hash flags are provided.
 
-Run `cargo run --release --bin windows-headless -- verify-pins` to check every pin without installing. Covers all platforms (macos-arm64, linux-x86_64, linux-aarch64) from any single runner: release metadata is platform-independent, so one CI job verifies every arch.
+Run `windows-headless verify-pins` to check every pin without installing. Covers all platforms (macos-arm64, linux-x86_64, linux-aarch64) from any single runner: release metadata is platform-independent, so one CI job verifies every arch.
 
 ## Troubleshooting
 
