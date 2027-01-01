@@ -1114,4 +1114,37 @@ mod tests {
         assert!(pf[1].contains("vm/VARS.fd"));
         assert!(!pf[1].contains("readonly"));
     }
+
+    #[test]
+    fn firmware_arm64_vars_fallback_and_precedence() {
+        // QEMU 11.2 renamed edk2-arm-vars.fd -> edk2-aarch64-vars.fd; both
+        // names must resolve (aarch64 first) so pinned 11.2 trees,
+        // explicit <= 11.1 --qemu-dir trees, and system QEMU all boot.
+        let resolve = |vars: &[&str]| {
+            let tmp = tempfile::tempdir().unwrap();
+            let fw_dir = tmp.path().join("qemu-portable/share/qemu");
+            std::fs::create_dir_all(&fw_dir).unwrap();
+            std::fs::write(fw_dir.join("edk2-aarch64-code.fd"), b"code").unwrap();
+            for v in vars {
+                std::fs::write(fw_dir.join(v), b"vars").unwrap();
+            }
+            let p = HeadlessVmBuilder::new(WindowsVersion::Win11)
+                .arch(Architecture::Arm64)
+                .qemu_dir(tmp.path().join("qemu-portable"))
+                .workdir(tmp.path().join("vm"));
+            p.firmware()
+                .unwrap()
+                .1
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        };
+        assert_eq!(resolve(&["edk2-aarch64-vars.fd"]), "edk2-aarch64-vars.fd");
+        assert_eq!(resolve(&["edk2-arm-vars.fd"]), "edk2-arm-vars.fd");
+        assert_eq!(
+            resolve(&["edk2-aarch64-vars.fd", "edk2-arm-vars.fd"]),
+            "edk2-aarch64-vars.fd"
+        );
+    }
 }
