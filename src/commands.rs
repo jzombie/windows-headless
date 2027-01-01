@@ -15,6 +15,7 @@ use crate::qemu::{
     Display, HeadlessVmBuilder, PROVEN_SSH_HOST, PROVEN_SSH_PORT, PROVEN_VNC_PASSWORD,
     WindowsVersion, qmp_alive, vnc_url,
 };
+use crate::qmp::QmpEndpoint;
 use crate::storage::DiskManager;
 use crate::timeouts;
 use crate::unattend::{Architecture, VmConfig, auto_detect_platform};
@@ -838,8 +839,8 @@ pub async fn cmd_run(a: RunArgs) -> Result<()> {
     // Stall sensor + screen state, reunited per tick: serial-silent deaths
     // would otherwise poll SSH blindly.
     let mon = std::sync::Arc::new(mon);
-    // Serializes sampling QMP sessions for this VM (single-client socket).
-    let qmp_lock = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+    // Sampling sessions go through the VM-owned QMP endpoint
+    // (`vm.qmp_endpoint()`: socket + session lock, builder-held).
     let mut activity = ActivityMonitor::new();
     let mut sampler = ScreenSampler::new(std::sync::Arc::clone(&mon), shots_dir.clone());
     // Reboot awareness below the screenshot layer: OVMF's per-boot handoff
@@ -861,8 +862,7 @@ pub async fn cmd_run(a: RunArgs) -> Result<()> {
             if let Err(e) = r {
                 let report = boot_failure_report(
                     &mon,
-                    &vm.builder.qmp_socket,
-                    &qmp_lock,
+                    vm.qmp_endpoint(),
                     &vm.builder.serial_log,
                     &shots_dir,
                     &vnc,
@@ -887,12 +887,7 @@ pub async fn cmd_run(a: RunArgs) -> Result<()> {
                 boots_seen = boots;
                 // Sample first: the stall check below needs fresh counters.
                 activity
-                    .sample(
-                        &mon,
-                        &vm.builder.qmp_socket,
-                        &qmp_lock,
-                        Some(disk.as_path()),
-                    )
+                    .sample(&mon, vm.qmp_endpoint(), Some(disk.as_path()))
                     .await;
                 // One sampler tick, then the reporter line. Save and
                 // classify gate inside; narration gates below.
@@ -936,8 +931,7 @@ pub async fn cmd_run(a: RunArgs) -> Result<()> {
                 cause.map_or_else(|e| format!("{e:#}"), |_| "guest failed to boot".to_string());
             let report = boot_failure_report(
                 &mon,
-                &vm.builder.qmp_socket,
-                &qmp_lock,
+                vm.qmp_endpoint(),
                 &vm.builder.serial_log,
                 &shots_dir,
                 &vnc,
@@ -1229,6 +1223,9 @@ async fn snapshot_golden(img_bin: &Path, disk: &str) -> Result<()> {
 pub struct InstallSession {
     pub child: tokio::process::Child,
     pub mon: std::sync::Arc<crate::ipc::Monitor>,
+    /// This VM's QMP endpoint (socket + session lock; the sampler
+    /// task and foreground wait held clones of this same endpoint).
+    pub qmp: QmpEndpoint,
     pub vm_dir: PathBuf,
     pub screenshots: Option<tokio::task::JoinHandle<()>>,
     /// `qemu-img` binary used for this install (for the post-kill golden
@@ -1422,7 +1419,10 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
 
     let vm_dir = default_vm_dir()?;
     let mon_sock = vm_endpoint(&vm_dir, MON_SOCK_NAME);
-    let qmp_sock = vm_endpoint(&vm_dir, QMP_SOCK_NAME);
+    // One endpoint (socket + session lock) for this install's QMP:
+    // the sampler task, the foreground wait, and the returned
+    // session all hold clones of it.
+    let qmp = QmpEndpoint::new(vm_endpoint(&vm_dir, QMP_SOCK_NAME));
     let serial_log = vm_endpoint(&vm_dir, SERIAL_LOG_NAME);
     // Install into the same disk `run` boots by default, so plain `run`
     // starts what this installed (no --disk needed).
@@ -1553,7 +1553,7 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
     if !st.success() {
         anyhow::bail!("qemu-img create failed");
     }
-    for s in [&mon_sock, &qmp_sock] {
+    for s in [mon_sock.as_str(), qmp.socket()] {
         crate::ipc::stale_remove(s);
     }
     let out = std::fs::File::create(&run_log)?;
@@ -1579,7 +1579,7 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
         vars_fd: &vars_fd,
         serial_log: &serial_log,
         mon_sock: &mon_sock,
-        qmp_sock: &qmp_sock,
+        qmp_sock: qmp.socket(),
         usb_image: &usb_image,
         target: &target_s,
         arch,
@@ -1663,10 +1663,8 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
     // install argv above used — post any KVM→TCG fallback): an explicit
     // flag wins, else TCG earns 3x spacing on classification.
     let profile = SamplingProfile::resolve(p.screenshots_every_secs, p.classify_every_secs, accel);
-    // One lock for every sampling QMP session of this install: the
-    // background sampler and the foreground wait serialize here
-    // instead of contending on QEMU's single-client QMP socket.
-    let qmp_lock = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+    // Every sampling QMP session of this install goes through clones
+    // of the one endpoint above (background sampler + foreground wait).
     let screenshots = if !profile.save_every.is_zero() || !profile.classify_every.is_zero() {
         let dir = screenshots_dir(&vm_dir);
         if !profile.save_every.is_zero() {
@@ -1686,8 +1684,7 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
             std::sync::Arc::clone(&mon),
             dir,
             vm_dir.join(crate::paths::DISK_IMAGE),
-            qmp_sock.clone(),
-            std::sync::Arc::clone(&qmp_lock),
+            qmp.clone(),
             profile,
             "installer",
         )
@@ -1697,8 +1694,7 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
     let shots_dir = screenshots_dir(&vm_dir);
     let scope = GuestScope {
         mon: std::sync::Arc::clone(&mon),
-        qmp_sock: qmp_sock.clone(),
-        qmp_lock: std::sync::Arc::clone(&qmp_lock),
+        qmp: qmp.clone(),
         shots_dir,
         serial_log: serial_log.clone(),
         vnc: p.display.is_vnc().then(|| url.clone()),
@@ -1726,8 +1722,7 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
                     // (banner timeout, fatal signature, stall watchdog).
                     let report = boot_failure_report(
                         &scope.mon,
-                        &scope.qmp_sock,
-                        &scope.qmp_lock,
+                        &scope.qmp,
                         &scope.serial_log,
                         &scope.shots_dir,
                         &scope.vnc,
@@ -1779,6 +1774,7 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
     Ok(InstallSession {
         child,
         mon,
+        qmp: qmp.clone(),
         vm_dir,
         screenshots,
         img_bin,
@@ -1833,7 +1829,7 @@ pub async fn cmd_snapshot(
             let _ = std::fs::remove_file(p);
         }
         let qmp_sock = crate::ipc::vm_endpoint(&vm_dir, crate::ipc::QMP_SOCK_NAME);
-        let mut qmp = crate::qmp::QmpClient::connect(&qmp_sock).await?;
+        let mut qmp = QmpEndpoint::new(qmp_sock).connect().await?;
         eprintln!("pivoting live overlay (freezing base) ...");
         qmp.live_overlay("tgt", &overlay.to_string_lossy())
             .await
@@ -2244,7 +2240,6 @@ pub async fn cmd_overlay(
 }
 
 pub async fn cmd_stop(vm_dir: Option<PathBuf>, qmp_sock: Option<String>) -> Result<()> {
-    use crate::qmp::QmpClient;
     let vm_dir = match vm_dir {
         Some(d) => d,
         None => default_vm_dir()?,
@@ -2271,7 +2266,7 @@ pub async fn cmd_stop(vm_dir: Option<PathBuf>, qmp_sock: Option<String>) -> Resu
         }
         return Ok(());
     }
-    let mut qmp = QmpClient::connect(&qmp_sock).await?;
+    let mut qmp = QmpEndpoint::new(qmp_sock.clone()).connect().await?;
     qmp.quit().await?;
     // Drop the session before probing: single-client transports refuse a
     // probe while our own session is open (false "dead").
@@ -2866,23 +2861,22 @@ impl ActivityMonitor {
     /// already be dead, and the report must not hang before the kill.
     const QMP_REPORT_TIMEOUT: Duration = Duration::from_secs(1);
 
-    /// One QMP blockstats query on a fresh session (connect, query,
-    /// drop — the one-session contract in `crate::qmp`), serialized
-    /// behind `lock` (QEMU's QMP socket serves one client at a time;
-    /// the install path's sampler task and foreground wait otherwise
-    /// pile concurrent connects onto the backlog) and bounded by
-    /// `timeout` — the bound covers the lock wait too, so contention
-    /// degrades to the HMP fallback instead of queueing. `None` on
-    /// any failure; the caller falls back to the HMP parse.
-    async fn qmp_total(
-        path: &str,
-        lock: &std::sync::Arc<tokio::sync::Mutex<()>>,
-        timeout: Duration,
-    ) -> Option<u64> {
+    /// One QMP blockstats query on a fresh session via the endpoint
+    /// (connect, query, drop — the one-session contract in
+    /// `crate::qmp`): the endpoint's lock serializes sessions
+    /// (QEMU's QMP socket serves one client at a time; the install
+    /// path's sampler task and foreground wait share one endpoint),
+    /// and `timeout` bounds lock wait + connect + query, so
+    /// contention degrades to the HMP fallback instead of queueing.
+    /// `None` on any failure; the caller falls back to the HMP parse.
+    async fn qmp_total(endpoint: &QmpEndpoint, timeout: Duration) -> Option<u64> {
+        // One timeout around lock wait + connect + RPC: bounding only
+        // the connect would let a wedged query hold the endpoint lock
+        // forever and starve every later caller. On expiry the future
+        // (and its session/guard) is dropped, releasing the lock.
         let fut = async {
-            let _guard = lock.lock().await;
-            let mut client = crate::qmp::QmpClient::connect(path).await.ok()?;
-            client.query_blockstats_total().await.ok()
+            let mut session = endpoint.connect().await.ok()?;
+            session.query_blockstats_total().await.ok()
         };
         tokio::time::timeout(timeout, fut).await.ok().flatten()
     }
@@ -2899,38 +2893,32 @@ impl ActivityMonitor {
     /// are a snapshot at fetch-completion time, and stamping before
     /// the await would exclude IPC stalls from this tick's `dt` and
     /// dump them into the next tick's, skewing the EWMA rates.
-    async fn sample(
-        &mut self,
-        mon: &crate::ipc::Monitor,
-        qmp_sock: &str,
-        qmp_lock: &std::sync::Arc<tokio::sync::Mutex<()>>,
-        disk: Option<&Path>,
-    ) {
-        self.sample_with_timeout(mon, qmp_sock, qmp_lock, disk, Self::QMP_SAMPLE_TIMEOUT)
+    async fn sample(&mut self, mon: &crate::ipc::Monitor, qmp: &QmpEndpoint, disk: Option<&Path>) {
+        self.sample_with_timeout(mon, qmp, disk, Self::QMP_SAMPLE_TIMEOUT)
             .await;
     }
 
     async fn sample_with_timeout(
         &mut self,
         mon: &crate::ipc::Monitor,
-        qmp_sock: &str,
-        qmp_lock: &std::sync::Arc<tokio::sync::Mutex<()>>,
+        qmp: &QmpEndpoint,
         disk: Option<&Path>,
         qmp_timeout: Duration,
     ) {
-        let mut total_opt = Self::qmp_total(qmp_sock, qmp_lock, qmp_timeout).await;
+        let mut total_opt = Self::qmp_total(qmp, qmp_timeout).await;
         if total_opt.is_none() {
             if !self.qmp_down {
                 self.qmp_down = true;
                 tracing::warn!(
-                    "QMP blockstats unavailable on {qmp_sock}; falling back to HMP info blockstats"
+                    "QMP blockstats unavailable on {}; falling back to HMP info blockstats",
+                    qmp.socket()
                 );
             }
             let text = mon.command("info blockstats").await.unwrap_or_default();
             total_opt = Self::parse_total(&text);
         } else if self.qmp_down {
             self.qmp_down = false;
-            tracing::debug!("QMP blockstats recovered on {qmp_sock}");
+            tracing::debug!("QMP blockstats recovered on {}", qmp.socket());
         }
         // Disk size is part of the same snapshot: read it before the
         // timestamp so `dt` spans fetch-completion to fetch-completion.
@@ -3119,8 +3107,7 @@ fn format_failure_report(
 /// hang in front of the caller's kill.
 async fn boot_failure_report(
     mon: &crate::ipc::Monitor,
-    qmp_sock: &str,
-    qmp_lock: &std::sync::Arc<tokio::sync::Mutex<()>>,
+    qmp: &QmpEndpoint,
     serial_log: &str,
     shots_dir: &Path,
     vnc: &Option<String>,
@@ -3134,8 +3121,7 @@ async fn boot_failure_report(
     activity_mon
         .sample_with_timeout(
             mon,
-            qmp_sock,
-            qmp_lock,
+            qmp,
             disk.as_deref(),
             ActivityMonitor::QMP_REPORT_TIMEOUT,
         )
@@ -3151,8 +3137,7 @@ fn spawn_sampler(
     mon: std::sync::Arc<crate::ipc::Monitor>,
     screenshots_dir: PathBuf,
     disk: PathBuf,
-    qmp_sock: String,
-    qmp_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
+    qmp: QmpEndpoint,
     profile: SamplingProfile,
     label: &'static str,
 ) -> Option<tokio::task::JoinHandle<()>> {
@@ -3171,7 +3156,7 @@ fn spawn_sampler(
         loop {
             ticker.tick().await;
             activity
-                .sample(&sampler.mon, &qmp_sock, &qmp_lock, Some(disk.as_path()))
+                .sample(&sampler.mon, &qmp, Some(disk.as_path()))
                 .await;
             sampler.poll(&profile).await;
             // Stall check after the fresh classification: frozen I/O
@@ -3319,10 +3304,9 @@ async fn banner_once(port: u16) -> Option<String> {
 #[derive(Clone)]
 struct GuestScope {
     mon: std::sync::Arc<crate::ipc::Monitor>,
-    qmp_sock: String,
-    /// Serializes QMP sessions between this wait and the background
-    /// sampler task (single-client QMP socket).
-    qmp_lock: std::sync::Arc<tokio::sync::Mutex<()>>,
+    /// This VM's QMP endpoint (socket + session lock), shared with
+    /// the background sampler task.
+    qmp: QmpEndpoint,
     shots_dir: PathBuf,
     serial_log: String,
     vnc: Option<String>,
@@ -3406,12 +3390,7 @@ async fn wait_install_ready(
         // strict path — same as a boot that never rendered. Warn-only:
         // nothing but the operator halts an install.
         activity
-            .sample(
-                &scope.mon,
-                &scope.qmp_sock,
-                &scope.qmp_lock,
-                disk.as_deref(),
-            )
+            .sample(&scope.mon, &scope.qmp, disk.as_deref())
             .await;
         activity.check_stall(None, false)?;
         tokio::time::sleep(timeouts::SSH_POLL_INTERVAL).await;

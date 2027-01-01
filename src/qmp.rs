@@ -18,7 +18,10 @@ pub struct QmpClient {
 }
 
 impl QmpClient {
-    pub async fn connect(path: &str) -> Result<Self> {
+    /// Sole constructor is [`QmpEndpoint::connect`] (same module):
+    /// private so no caller can connect unserialized on the
+    /// single-client QMP socket.
+    async fn connect(path: &str) -> Result<Self> {
         let stream = crate::ipc::connect(path).await?;
         let (rh, wh) = tokio::io::split(stream);
         let (tx, rx) = mpsc::unbounded_channel();
@@ -262,6 +265,75 @@ impl QmpClient {
             anyhow::bail!("QMP error: {err}");
         }
         Ok(())
+    }
+}
+
+/// One VM's QMP endpoint: socket path plus the mutex serializing
+/// sessions on it (QEMU's QMP socket serves one client at a time).
+/// The lock is private and only ever taken by [`QmpEndpoint::connect`],
+/// so serialization holds by construction — there is no call site
+/// that can connect without it. Cloning shares the lock (same VM);
+/// retargeting to a different socket requires a fresh endpoint
+/// (`QmpEndpoint::new`), never a clone with a swapped path.
+#[derive(Debug, Clone)]
+pub struct QmpEndpoint {
+    socket: String,
+    lock: std::sync::Arc<tokio::sync::Mutex<()>>,
+}
+
+/// A live QMP session holding the endpoint lock: socket close and
+/// lock release happen together on drop (client field drops first),
+/// so the next session never races a half-closed socket.
+pub struct QmpSession {
+    client: QmpClient,
+    _guard: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl std::ops::Deref for QmpSession {
+    type Target = QmpClient;
+    fn deref(&self) -> &QmpClient {
+        &self.client
+    }
+}
+
+impl std::ops::DerefMut for QmpSession {
+    fn deref_mut(&mut self) -> &mut QmpClient {
+        &mut self.client
+    }
+}
+
+impl QmpEndpoint {
+    pub fn new(socket: impl Into<String>) -> Self {
+        Self {
+            socket: socket.into(),
+            lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+        }
+    }
+
+    /// Socket path / named-pipe name for this endpoint.
+    pub fn socket(&self) -> &str {
+        &self.socket
+    }
+
+    /// Same underlying lock? (Identity test for the retarget rule:
+    /// clones of one endpoint share; distinct endpoints never do.)
+    #[cfg(test)]
+    pub(crate) fn shares_lock_with(&self, other: &QmpEndpoint) -> bool {
+        std::sync::Arc::ptr_eq(&self.lock, &other.lock)
+    }
+
+    /// Open a session, waiting for any current one to finish first.
+    /// Unbounded by itself: a caller that needs a bound must wrap
+    /// the *whole* session use (connect + RPCs) in one
+    /// `tokio::time::timeout`, so expiry drops the session and
+    /// releases the lock instead of wedging every later caller.
+    pub async fn connect(&self) -> Result<QmpSession> {
+        let guard = self.lock.clone().lock_owned().await;
+        let client = QmpClient::connect(&self.socket).await?;
+        Ok(QmpSession {
+            client,
+            _guard: guard,
+        })
     }
 }
 
