@@ -26,6 +26,9 @@ Output: SSH shell running Windows 11.
 - [Usage](#usage)
   - [Install](#install)
   - [Run](#run)
+    - [Connect](#connect)
+    - [Watch](#watch)
+  - [Internals & Library](#internals--library)
 - [Where things live](#where-things-live)
 - [Drivers](#drivers)
 - [Snapshots](#snapshots)
@@ -36,7 +39,7 @@ Output: SSH shell running Windows 11.
 - [License](#license)
 
 
-**STATUS: ALPHA (rock-solid and very performant on macOS [Apple Silicon M1+]; older Intel processors running Linux [circa-2015] work well, but have sometimes struggled with initial SSH handoff).**  
+**STATUS: ALPHA (rock-solid and very performant on macOS [Apple Silicon M1+]; older Intel processors running Linux [circa-2015] work well, but have sometimes struggled with initial SSH handoff).**
 
 ## Prerequisites
 
@@ -68,8 +71,6 @@ irm https://github.com/jzombie/windows-headless/releases/latest/download/install
 
 > [!NOTE]
 > Windows *host* installs are unproven. Please see the [tested](#tested) section of the README.
->
-> `cargo install` and the install scripts use different locations: neither upgrades the other.
 
 <details>
 <summary><strong>Building from source / Cargo install (needs Rust 1.85+)</strong></summary>
@@ -93,11 +94,14 @@ Runs from a checkout keep the cache in `./.cache` (gitignored, next to the
 tree); installed binaries (prebuilt or `cargo install`) use the OS user
 cache instead.
 
+`cargo install` and the install scripts use different locations: neither upgrades the other.
+
 </details>
 
 ### Run
 
-First install: use all defaults (tune after).
+> [!NOTE]
+> First install: use all defaults (tune after).
 
 ```sh
 windows-headless run --win-iso <PATH_TO_WIN_ISO>
@@ -112,13 +116,15 @@ Docker-style sizing: `--memory 8g --cpus 8 --disk-size 128g`
 GB). Floors: 2g RAM, 32g disk. `--smp` aliases `--cpus`. Applies to installs;
 `run --win-iso` honors the same flags.
 
-Connect:
+#### Connect
+
 - SSH: `ssh -p 2232 AdminUser@127.0.0.1`, password `P@ssw0rd123!`
   (`--username` / `--password` override; supervise mode prints the exact
   command when ready).
 - VNC: `vnc://127.0.0.1:5910`, password `demo2026`.
 
-Watch:
+#### Watch
+
 - Screenshots to `<cache>/vms/win11/screenshots/` every 60s
   (`--screenshots-every-secs`, `0` disables). Frames shown above.
 - In-memory screen classification between saves: kNN nearest-exemplar match every
@@ -130,6 +136,8 @@ Watch:
   tracks aliveness independently.
 - Dead boots terminate with a diagnosis block: latest frame path, screen
   state, last serial line, firmware reboot count.
+
+### Internals & Library
 
 Extra subcommands not shown in `--help` (`install`, `setup`, `build-media`,
 `fetch-*`, `gen`, `report`, `overlay`, `stop`, `guest`) can be invoked by name
