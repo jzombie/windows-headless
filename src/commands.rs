@@ -1732,8 +1732,9 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
                 }
             };
             // Committed proof: one tested-isos.jsonl line from the image's
-            // sidecar, plus a README table refresh when the markers exist.
-            // Best-effort throughout — images built before sidecars existed
+            // sidecar, plus a TESTED.md refresh when present in this
+            // checkout (the rendered README includes that file).
+            // Best-effort throughout: images built before sidecars existed
             // still install fine, they just leave no record. (The probe
             // already authenticated as `p.username`, so the CLI value is
             // authoritative for the ready line.)
@@ -1742,11 +1743,19 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
                     match crate::provenance::TestRecord::append(prov, &banner) {
                         Ok(_) => {
                             use crate::provenance::TestRecord;
-                            let readme = PathBuf::from(README_FILE);
-                            if readme.is_file() {
+                            let tested_file = PathBuf::from(TESTED_FILE);
+                            if tested_file.is_file() {
                                 let log = PathBuf::from(TestRecord::LOG);
-                                if let Err(e) = cmd_report(ReportArgs { log, readme: Some(readme) }) {
-                                    eprintln!("warning: README table refresh failed: {e:#}");
+                                match cmd_report(ReportArgs {
+                                    log,
+                                    tested_file: Some(tested_file),
+                                }) {
+                                    Ok(()) => eprintln!(
+                                        "note: run `oxdock-render --root .` to refresh README.md"
+                                    ),
+                                    Err(e) => {
+                                        eprintln!("warning: TESTED.md refresh failed: {e:#}")
+                                    }
                                 }
                             }
                         }
@@ -1966,18 +1975,16 @@ pub async fn cmd_install(p: InstallParams, shell: bool) -> Result<()> {
 
 pub struct ReportArgs {
     pub log: PathBuf,
-    /// README to splice the table into (between TESTED markers). If absent,
-    /// the table prints to stdout for manual pasting.
-    pub readme: Option<PathBuf>,
+    /// File to write the table to (`TESTED.md` in a checkout; the
+    /// rendered README includes that file as a fragment,
+    /// `{{ $files.local.TESTED }}`). If absent, prints to stdout.
+    pub tested_file: Option<PathBuf>,
 }
 
-/// README filename refreshed automatically by `install` (repo root,
-/// current dir at runtime). Marker-gated: absent markers mean warn, never
-/// blind rewrite.
-pub const README_FILE: &str = "README.md";
-
-const REPORT_BEGIN: &str = "<!-- TESTED-BEGIN -->";
-const REPORT_END: &str = "<!-- TESTED-END -->";
+/// Tested-table filename refreshed automatically by `install` (repo
+/// root, current dir at runtime). Presence-gated: outside a checkout
+/// there is nothing to refresh and no stray file is created.
+pub const TESTED_FILE: &str = "TESTED.md";
 
 fn epoch_to_date(epoch: u64) -> String {
     // No chrono dep: days since epoch → approximate YYYY-MM-DD via a tiny
@@ -2113,19 +2120,23 @@ pub fn cmd_classify(png: &std::path::Path) -> Result<()> {
 
 pub fn cmd_report(a: ReportArgs) -> Result<()> {
     let table = render_report(&a.log)?;
-    match a.readme {
+    match a.tested_file {
         None => print!("{table}"),
-        Some(readme) => {
-            let text = std::fs::read_to_string(&readme)?;
-            let (head, rest) = text
-                .split_once(REPORT_BEGIN)
-                .with_context(|| format!("{} has no {REPORT_BEGIN} marker", readme.display()))?;
-            let (_, tail) = rest
-                .split_once(REPORT_END)
-                .with_context(|| format!("{} has no {REPORT_END} marker", readme.display()))?;
-            let updated = format!("{head}{REPORT_BEGIN}\n{table}{REPORT_END}{tail}");
-            std::fs::write(&readme, updated)?;
-            eprintln!("updated {}", readme.display());
+        Some(tested_file) => {
+            // Overwrite guard: only an empty file or an existing Tested
+            // table may be replaced. Anything else (README.md from the
+            // old --readme habit, any other doc) bails untouched.
+            if tested_file.exists() {
+                let existing = std::fs::read_to_string(&tested_file)?;
+                if !existing.is_empty() && !existing.starts_with("| Date |") {
+                    anyhow::bail!(
+                        "refusing to overwrite {}: existing content is not a Tested table",
+                        tested_file.display()
+                    );
+                }
+            }
+            std::fs::write(&tested_file, table)?;
+            eprintln!("updated {}", tested_file.display());
         }
     }
     Ok(())
@@ -3957,6 +3968,59 @@ mod tests {
         // No virtio hash in the fixture → falls back to the ISO name.
         assert!(table.contains("virtio-win.iso"), "{table}");
         assert_eq!(epoch_to_date(1_758_600_000), "2025-09-23");
+    }
+
+    #[test]
+    fn cmd_report_guard_protects_non_table_files() {
+        // Empty log renders a header-only table: enough to exercise writes.
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("tested-isos.jsonl");
+        std::fs::write(&log, "").unwrap();
+        let expected = render_report(&log).unwrap();
+        assert!(expected.starts_with("| Date |"));
+
+        // Missing target: created with the table.
+        let created = dir.path().join("created.md");
+        cmd_report(ReportArgs {
+            log: log.clone(),
+            tested_file: Some(created.clone()),
+        })
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&created).unwrap(), expected);
+
+        // Empty existing file: overwritten.
+        let empty = dir.path().join("empty.md");
+        std::fs::write(&empty, "").unwrap();
+        cmd_report(ReportArgs {
+            log: log.clone(),
+            tested_file: Some(empty.clone()),
+        })
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&empty).unwrap(), expected);
+
+        // Existing stale table: overwritten.
+        let stale = dir.path().join("stale.md");
+        std::fs::write(&stale, "| Date | stale\n").unwrap();
+        cmd_report(ReportArgs {
+            log: log.clone(),
+            tested_file: Some(stale.clone()),
+        })
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&stale).unwrap(), expected);
+
+        // Non-table existing file: refused, contents untouched.
+        let doc = dir.path().join("README.md");
+        std::fs::write(&doc, "# windows-headless\n").unwrap();
+        let err = cmd_report(ReportArgs {
+            log,
+            tested_file: Some(doc.clone()),
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("refusing to overwrite"), "{err:#}");
+        assert_eq!(
+            std::fs::read_to_string(&doc).unwrap(),
+            "# windows-headless\n"
+        );
     }
 
     // --- boot failure screen classification -------------------------------

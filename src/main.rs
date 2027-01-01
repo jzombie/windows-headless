@@ -302,16 +302,16 @@ enum ToolingCmd {
         /// PNG frame to score.
         png: PathBuf,
     },
-    /// Render `tested-isos.jsonl` as a markdown table (stdout, or spliced
-    /// into a README between `<!-- TESTED-BEGIN/END -->` markers).
+    /// Render `tested-isos.jsonl` as a markdown table (stdout, or
+    /// written to `TESTED.md`, which the rendered README includes).
     #[command(hide = true)]
     Report {
         /// Log path (default: `./tested-isos.jsonl`).
         #[arg(long, default_value = windows_headless::provenance::TestRecord::LOG)]
         log: PathBuf,
-        /// README to update in place (absent: print table to stdout).
+        /// File to write the table to (absent: print table to stdout).
         #[arg(long)]
-        readme: Option<PathBuf>,
+        tested_file: Option<PathBuf>,
     },
 }
 
@@ -686,7 +686,9 @@ async fn async_main() -> Result<()> {
             })
             .await
         }
-        Cmd::Tooling(ToolingCmd::Report { log, readme }) => cmd_report(ReportArgs { log, readme }),
+        Cmd::Tooling(ToolingCmd::Report { log, tested_file }) => {
+            cmd_report(ReportArgs { log, tested_file })
+        }
         #[cfg(feature = "downloader")]
         Cmd::Provision(ProvisionCmd::Setup {
             virtio_iso_url,

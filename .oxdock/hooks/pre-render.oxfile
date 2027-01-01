@@ -1,0 +1,45 @@
+# Pre-render hook (.oxdock-render.json `hooks.pre`): regenerates the
+# one generated input the README template consumes from the manifest:
+# `.oxdock/template/_global/values.json` with `version` from the
+# `[package] version` in Cargo.toml, so a bump there is the only edit
+# needed. Templates consume it as `{{ $global.version }}` (e.g. the
+# alpha-safe `cargo install --locked
+# windows-headless@{{ $global.version }}` line; an unversioned
+# `cargo install windows-headless` never resolves a prerelease).
+#
+# This hook does NOT write TESTED.md. That file is app-owned: install
+# provenance appends to `tested-isos.jsonl`, and the `report` command
+# renders that log to the table it writes to TESTED.md. The readme
+# target declares TESTED.md as a fragment (pattern `TESTED.md`), so
+# the render includes the committed file as a fragment:
+# `{{ $files.local.TESTED }}`.
+#
+# Do not edit README.md by hand: edit
+# `.oxdock/template/readme/README.md.tmpl`, re-run
+# `oxdock-render --root .`, and commit the regenerated output.
+IMPORT [STD]
+# Only the workspace root: the engine already mirrors PATH, HOME,
+# USERPROFILE, TMPDIR, TEMP/TMP, APPDATA/LOCALAPPDATA, SystemRoot,
+# PATHEXT, etc. from the host at session start, and this hook runs
+# no external commands.
+INHERIT_ENV [
+  OXDOCK_WORKSPACE_ROOT
+]
+WORKSPACE LOCAL
+WORKDIR "{{ env:OXDOCK_WORKSPACE_ROOT }}"
+
+ECHO_STDERR "pre-render hook: deriving version from Cargo.toml"
+LET $manifest: MAP<ANY> = LOAD_TOML("Cargo.toml")
+LET $version: STRING = $manifest.package.version
+IF $version == "" {
+  FAIL "pre-render hook: [package] version in Cargo.toml is empty"
+}
+TYPE VERSION_VALUES = MAP<
+  version: STRING
+>
+LET $values: VERSION_VALUES = {
+  version: $version
+}
+LET $json: STRING = TO_JSON($values)
+WRITE ".oxdock/template/_global/values.json" $json
+ECHO_STDERR "pre-render hook: wrote .oxdock/template/_global/values.json"

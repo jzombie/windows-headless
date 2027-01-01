@@ -82,7 +82,7 @@ Get Rust via [rustup](https://rustup.rs), then either install from the Cargo
 registry:
 
 ```sh
-cargo install windows-headless
+cargo install --locked windows-headless@0.3.10-alpha
 ```
 
 or clone the repo and use `cargo run --release --` in place of
@@ -241,9 +241,8 @@ unless live measures faster.
 
 ## Tested
 
-Proven installs, logged automatically by `install` to [tested-isos.jsonl](./tested-isos.jsonl) (`*` = built from a dirty tree). Regenerate with `windows-headless report --readme README.md`.
+Proven installs, logged automatically by `install` to [tested-isos.jsonl](./tested-isos.jsonl) (`*` = built from a dirty tree). Regenerate with `windows-headless report --tested-file TESTED.md`, then `oxdock-render --root .` to re-include it (the render hook only fills in the crate version).
 
-<!-- TESTED-BEGIN -->
 | Date | ISO | Arch | Accel | Host | QEMU | wimlib | virtio | Commit | Result |
 |---|---|---|---|---|---|---|---|---|---|
 | 2027-01-01 | Windows11_Client_arm64_en-us_26300_9457.iso | arm64 | hvf | macos 26.7.4 | [qemu-v11.2.0](https://github.com/jzombie/lab-qemu-portable/releases/tag/qemu-v11.2.0) | [wimlib-v1.14.5-67](https://github.com/jzombie/lab-qemu-portable/releases/tag/wimlib-v1.14.5-67) | [303f7ae](https://github.com/jzombie/lab-qemu-portable/releases/tag/drivers-20261228) | [a0e9b6d](https://github.com/jzombie/windows-headless/commit/a0e9b6da81fe) | ssh-banner |
@@ -275,7 +274,6 @@ Proven installs, logged automatically by `install` to [tested-isos.jsonl](./test
 | 2026-10-02 | Windows11_Client_x64_en-us_26300_9457.iso | amd64 | kvm | linux Ubuntu 26.04.1 LTS | [qemu-v11.1.1-48](https://github.com/jzombie/lab-qemu-portable/releases/tag/qemu-v11.1.1-48) | [wimlib-v1.14.5-39](https://github.com/jzombie/lab-qemu-portable/releases/tag/wimlib-v1.14.5-39) | [303f7ae](https://github.com/jzombie/lab-qemu-portable/releases/tag/drivers-20261228) | [c077bbc](https://github.com/jzombie/windows-headless/commit/c077bbcff71d) | ssh-banner |
 | 2026-10-02 | Windows11_Client_arm64_en-us_26300_9457.iso | arm64 | tcg | linux Ubuntu 26.04 LTS | [qemu-v11.1.1-48](https://github.com/jzombie/lab-qemu-portable/releases/tag/qemu-v11.1.1-48) | [wimlib-v1.14.5-39](https://github.com/jzombie/lab-qemu-portable/releases/tag/wimlib-v1.14.5-39) | [303f7ae](https://github.com/jzombie/lab-qemu-portable/releases/tag/drivers-20261228) | [088e297](https://github.com/jzombie/windows-headless/commit/088e297df38f) | ssh-banner |
 | 2026-10-01 | Windows11_Client_arm64_en-us_26300_9457.iso | arm64 | hvf | macos 26.6.2 | [qemu-v11.1.1-48](https://github.com/jzombie/lab-qemu-portable/releases/tag/qemu-v11.1.1-48) | [wimlib-v1.14.5-39](https://github.com/jzombie/lab-qemu-portable/releases/tag/wimlib-v1.14.5-39) | [303f7ae](https://github.com/jzombie/lab-qemu-portable/releases/tag/drivers-20261228) | [29b32fc](https://github.com/jzombie/windows-headless/commit/29b32fc96e3d) | ssh-banner |
-<!-- TESTED-END -->
 
 ## Not tested
 

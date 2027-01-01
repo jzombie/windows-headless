@@ -1,0 +1,61 @@
+# README.md is rendered by oxdock-render from
+# .oxdock/template/readme/README.md.tmpl; its pre-render hook
+# (.oxdock/hooks/pre-render.oxfile) derives the crate version from
+# Cargo.toml. TESTED.md is app-written (install provenance appends
+# tested-isos.jsonl, `report` renders it to TESTED.md) and the render
+# includes that file as a fragment.
+# This job verifies both freshness links end to end: it regenerates
+# TESTED.md from tested-isos.jsonl with the app itself, then renders
+# README.md, and fails on any drift in either. Bump the renderer pin
+# below together with local `oxdock-render` upgrades.
+name: docs-freshness
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs-freshness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-docs-render-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-docs-render-
+      # Regenerate TESTED.md from tested-isos.jsonl with the app
+      # (the same write install provenance performs), so a stale
+      # TESTED.md fails the drift check below.
+      - name: Regenerate TESTED.md from tested-isos.jsonl
+        run: cargo run --locked --quiet -- report --tested-file TESTED.md
+      # Precompiled oxdock-render via the upstream setup action,
+      # pinned by commit SHA to the v0.62.0-alpha release. The binary
+      # is invoked directly below; it is not a Cargo dependency.
+      - uses: jzombie/rust-oxdock@c85b58048868421f962bc11af791d46133f10fb3 # v0.62.0-alpha
+        with:
+          product: oxdock-render
+          version: v0.62.0-alpha
+      - name: Regenerate rendered docs
+        run: oxdock-render --root .
+      - name: Fail if committed generated files are stale
+        run: |
+          git diff --exit-code
+          test -z "$(git status --porcelain)"
