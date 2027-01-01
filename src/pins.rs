@@ -27,11 +27,11 @@ pub const QEMU_PORTABLE_TAG: &str = "qemu-v11.2.0";
 /// 2026-12-31 against the release `SHA256SUMS.txt`.
 /// BUMP RULE: a new tag means new bytes — update all three alongside the tag.
 pub const QEMU_PORTABLE_SHA256_MACOS_ARM64: &str =
-    "2a7a40120f66e1850f116612405e2f0c91b5b51018eb4f1abd730b5354898ced";
+    "cbe5992e4f2c2730dcc3a0db88511a3709b00c791be41af9f1305aa092c84a21";
 pub const QEMU_PORTABLE_SHA256_LINUX_X86_64: &str =
-    "a38139684ce6560728383db11a53127bbe446bd9a4f2afc90db697f1d61c6dda";
+    "3e72d9791e2bfedbece770a4d49fd35db2feec45c23ebaee2d10590e43ce1e6f";
 pub const QEMU_PORTABLE_SHA256_LINUX_AARCH64: &str =
-    "fd9ddda0d0a78bec71351184bfd0afd79af8dac4a1bf972594e88e974cf03b32";
+    "e5acaceb1bcb900e48a87385c6b479cfb29c53bff35f1bf64d54021183b0fdb2";
 
 /// Pinned portable wimlib release, as a full release tag in
 /// [`RELEASE_REPO`] — never a bare version. Same contract as QEMU:
