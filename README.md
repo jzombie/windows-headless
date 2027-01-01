@@ -37,6 +37,21 @@ QEMU, wimlib, and virtio-win builds come from
 zero-install binaries for Windows, Linux, and macOS. Downloaded and
 SHA-256-verified into the cache on first run.
 
+**Contents**
+
+- [Prerequisites](#prerequisites)
+- [Commands](#commands)
+  - [Install](#install)
+- [Where things live](#where-things-live)
+- [Drivers](#drivers)
+- [Snapshots](#snapshots)
+- [Tested](#tested)
+- [Not tested](#not-tested)
+- [Download Integrity & Security](#download-integrity--security)
+- [Troubleshooting](#troubleshooting)
+- [License](#license)
+
+
 ## Prerequisites
 
 - Host: macOS (Apple Silicon) or Linux (amd64, arm64). Intel Macs are
