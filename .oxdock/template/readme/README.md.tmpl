@@ -26,21 +26,6 @@ Output: SSH shell running Windows 11.
 
 **STATUS: ALPHA (rock-solid and very performant on macOS [Apple Silicon M1+]; older Intel processors running Linux [circa-2015] work well, but have sometimes struggled with initial SSH handoff).**  
 
-[Tested](#tested) on macOS (Apple Silicon) and Linux (amd64, arm64). Intel Macs unsupported. Windows hosts [untested](#not-tested). See [Troubleshooting](#troubleshooting) on failure.
-
-> Remaining dependencies download automatically on first run and execute from
-> the cache. Host stays clean. See [Install](#commands): the prebuilt binary
-> needs no Rust toolchain.
->
-> First install: use all defaults. A green default install separates pipeline
-> faults from configuration faults. Tune after. Artifact locations:
-> [Where things live](#where-things-live).
-
-QEMU, wimlib, and virtio-win builds come from
-[lab-qemu-portable](https://github.com/jzombie/lab-qemu-portable): portable
-zero-install binaries for Windows, Linux, and macOS. Downloaded and
-SHA-256-verified into the cache on first run.
-
 ## Prerequisites
 
 - Host: macOS (Apple Silicon) or Linux (amd64, arm64). Intel Macs are
@@ -50,16 +35,11 @@ SHA-256-verified into the cache on first run.
   [arm64](https://www.microsoft.com/en-us/software-download/windows11arm64)).
   Guest arch must match host arch.
 
-That’s everything for the prebuilt binary: no Rust toolchain or other host
-packages needed (see [Install](#commands)). Everything else downloads on
-first run. Rust appears only in that section’s collapsed
-build-from-source details.
-
 ## Commands
 
 ### Install
 
-**Prebuilt binary (no Rust needed).** From the
+**Prebuilt binary.** From the
 [latest release](https://github.com/jzombie/windows-headless/releases/latest):
 
 Linux/macOS:
@@ -103,6 +83,8 @@ cache instead.
 
 </details>
 
+First install: use all defaults (tune after).
+
 ```sh
 # Build the installer, boot the VM, drop into the guest shell over SSH.
 # Interactive terminals land in the shell; piped/CI runs supervise instead
@@ -139,6 +121,10 @@ Watch:
   state, last serial line, firmware reboot count.
 
 ## Where things live
+
+QEMU, wimlib, and virtio-win download from
+[lab-qemu-portable](https://github.com/jzombie/lab-qemu-portable) on first
+run, SHA-256-verified into this cache.
 
 Single cache root, reported at startup as `cache: <path> (<source>)`.
 Resolution: `$WINDOWS_HEADLESS_*_DIR` override, `<project>/.cache`, OS user
