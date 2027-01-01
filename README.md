@@ -82,7 +82,7 @@ Get Rust via [rustup](https://rustup.rs), then either install from the Cargo
 registry:
 
 ```sh
-cargo install --locked windows-headless@0.3.10-alpha
+cargo install --locked windows-headless@0.4.0-alpha
 ```
 
 or clone the repo and use `cargo run --release --` in place of
