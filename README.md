@@ -138,7 +138,7 @@ Password: `demo2026`.
 
 #### Watch
 
-- Screenshots to `<cache>/vms/win11/screenshots/` every 60s
+- Screenshots to [`<cache>/vms/win11/screenshots/`](#where-things-live) every 60s
   (`--screenshots-every-secs`, `0` disables). Frames shown above.
 - In-memory screen classification between saves: kNN nearest-exemplar match every
   10s on hardware accel, 30s on TCG (`--classify-every-secs`, `0` disables).
