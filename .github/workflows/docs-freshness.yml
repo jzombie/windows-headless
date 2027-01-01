@@ -1,14 +1,13 @@
 # README.md is rendered by oxdock-render from
-# .oxdock/template/readme/README.md.tmpl; its pre-render hook
+# .oxdock/template/readme/README.md.tmpl. Its pre-render hook
 # (.oxdock/hooks/pre-render.oxfile) derives the crate version from
-# Cargo.toml. TESTED.md is app-written (install provenance appends
-# tested-isos.jsonl, `report` renders it to TESTED.md) and the render
-# includes that file as a fragment.
-# This job verifies both freshness links end to end: it regenerates
-# TESTED.md from tested-isos.jsonl with the app itself, then renders
-# README.md, and fails on any drift in either. Bump the renderer pin
-# in .github/actions/setup-oxdock-render (shared with canary.yml)
-# together with local `oxdock-render` upgrades.
+# Cargo.toml and refreshes TESTED.md by running the app's `report`
+# command against tested-isos.jsonl (the same write install
+# provenance performs); the render then includes TESTED.md as a
+# fragment. This job verifies both freshness links end to end: a
+# stale TESTED.md or README.md fails the drift check below. Bump
+# the renderer pin in .github/actions/setup-oxdock-render (shared
+# with canary.yml) together with local `oxdock-render` upgrades.
 name: docs-freshness
 
 on:
@@ -42,11 +41,6 @@ jobs:
           key: ${{ runner.os }}-docs-render-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-docs-render-
-      # Regenerate TESTED.md from tested-isos.jsonl with the app
-      # (the same write install provenance performs), so a stale
-      # TESTED.md fails the drift check below.
-      - name: Regenerate TESTED.md from tested-isos.jsonl
-        run: cargo run --locked --quiet -- report --tested-file TESTED.md
       # Precompiled oxdock-render via the shared local setup action
       # (pin lives there, shared with canary.yml). The binary is
       # invoked directly below; it is not a Cargo dependency.
