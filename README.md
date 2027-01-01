@@ -55,18 +55,18 @@ Output: SSH shell running Windows 11.
 ### Install
 
 **Prebuilt binary.** From the
-[latest release](https://github.com/jzombie/windows-headless/releases/latest):
+[v0.4.0-alpha release](https://github.com/jzombie/windows-headless/releases/tag/v0.4.0-alpha):
 
 Linux/macOS:
 
 ```sh
-curl -fsSL https://github.com/jzombie/windows-headless/releases/latest/download/install.sh | bash
+curl -fsSL https://github.com/jzombie/windows-headless/releases/download/v0.4.0-alpha/install.sh | bash
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://github.com/jzombie/windows-headless/releases/latest/download/install.ps1 | iex
+irm https://github.com/jzombie/windows-headless/releases/download/v0.4.0-alpha/install.ps1 | iex
 ```
 
 > [!WARNING]
