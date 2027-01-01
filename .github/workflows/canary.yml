@@ -145,10 +145,20 @@ jobs:
       - name: Unattended install (the canary)
         run: cargo run -- install
 
-      # A green install appends its own proof (tested-isos.jsonl + README
-      # table, clean tree so no dirty `*`). Human-merged by design: the
-      # Tested table is a trust statement, and the diff (ISO name, commit,
+      # A green install appends its own proof (tested-isos.jsonl +
+      # TESTED.md, clean tree so no dirty `*`); the render below folds
+      # TESTED.md into README.md. Human-merged by design: the Tested
+      # table is a trust statement, and the diff (ISO name, commit,
       # result) deserves a glance before it becomes the project's word.
+      - name: Install oxdock-render
+        uses: jzombie/rust-oxdock@c85b58048868421f962bc11af791d46133f10fb3 # v0.62.0-alpha
+        with:
+          product: oxdock-render
+          version: v0.62.0-alpha
+
+      - name: Fold TESTED.md into README.md
+        run: oxdock-render --root .
+
       - name: Open proof PR
         if: success()
         uses: peter-evans/create-pull-request@v7
@@ -164,10 +174,11 @@ jobs:
           commit-message: "canary: prove latest Windows ISO installs unattended"
           title: "Canary proof: latest Windows ISO installs unattended"
           body: |
-            Weekly canary went green. Proof is the `tested-isos.jsonl` line plus the regenerated README table in this diff.
+            Weekly canary went green. Proof is the `tested-isos.jsonl` line plus the regenerated `TESTED.md` and README table in this diff.
             Run logs: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
           add-paths: |
             tested-isos.jsonl
+            TESTED.md
             README.md
 
       - name: Upload time-lapse screenshots
