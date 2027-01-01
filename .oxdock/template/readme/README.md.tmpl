@@ -103,10 +103,23 @@ GB). Floors: 2g RAM, 32g disk. `--smp` aliases `--cpus`. Applies to installs;
 
 #### Connect
 
-- SSH: `ssh -p 2232 AdminUser@127.0.0.1`, password `P@ssw0rd123!`
-  (`--username` / `--password` override; supervise mode prints the exact
-  command when ready).
-- VNC: `vnc://127.0.0.1:5910`, password `demo2026`.
+SSH:
+
+```bash
+ssh -p 2232 AdminUser@127.0.0.1
+```
+
+> [!NOTE]
+> Password: `P@ssw0rd123!` (override with `--username` / `--password` when
+> installing; supervise mode prints the exact command when ready).
+
+VNC:
+
+```text
+vnc://127.0.0.1:5910
+```
+
+Password: `demo2026`.
 
 #### Watch
 
