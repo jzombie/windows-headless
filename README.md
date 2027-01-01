@@ -10,7 +10,7 @@ Output: SSH shell running Windows 11.
 
 ![ssh shell on mac](assets/win-ssh-on-mac.png)
 
-[Setup](#commands): install, then run. Provisions a real VM in-process, unattended. No daemon, no GUI, no host packages, no Docker, no nested virtualization.
+[Setup](#usage): install, then run. Provisions a real VM in-process, unattended. No daemon, no GUI, no host packages, no Docker, no nested virtualization.
 
 | Installer 16% | Installer 56% | Installer 94% | Reboot (TianoCore) | Lock/idle (SSH-ready) |
 |---|---|---|---|---|
@@ -23,8 +23,9 @@ Output: SSH shell running Windows 11.
 **Contents**
 
 - [Prerequisites](#prerequisites)
-- [Commands](#commands)
+- [Usage](#usage)
   - [Install](#install)
+  - [Run](#run)
 - [Where things live](#where-things-live)
 - [Drivers](#drivers)
 - [Snapshots](#snapshots)
@@ -46,7 +47,7 @@ Output: SSH shell running Windows 11.
   [arm64](https://www.microsoft.com/en-us/software-download/windows11arm64)).
   Guest arch must match host arch.
 
-## Commands
+## Usage
 
 ### Install
 
@@ -94,12 +95,11 @@ cache instead.
 
 </details>
 
+### Run
+
 First install: use all defaults (tune after).
 
 ```sh
-# Build the installer, boot the VM, drop into the guest shell over SSH.
-# Interactive terminals land in the shell; piped/CI runs supervise instead
-# (--shell / --shell=false forces either way).
 windows-headless run --win-iso <PATH_TO_WIN_ISO>
 
 # Or split: build once, boot on demand.
@@ -220,6 +220,9 @@ windows-headless snapshot --live
 # rather than booting a half-state.
 windows-headless run --live
 ```
+
+Live resume (experimental) also saves RAM: `run --live` restores the
+running guest with no boot.
 
 Golden and live coexist as separate sidecars; `run` selects by flag. Plain
 `run` rewinds to golden and loudly drops orphaned live overlays. `run --live`
