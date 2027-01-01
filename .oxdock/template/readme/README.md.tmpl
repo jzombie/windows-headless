@@ -209,9 +209,6 @@ windows-headless snapshot --live
 windows-headless run --live
 ```
 
-Live resume (experimental) also saves RAM: `run --live` restores the
-running guest with no boot.
-
 Golden and live coexist as separate sidecars; `run` selects by flag. Plain
 `run` rewinds to golden and loudly drops orphaned live overlays. `run --live`
 skips the rewind and requires every live piece, else refuses. New installs
