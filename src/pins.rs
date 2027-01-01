@@ -56,7 +56,9 @@ pub const DRIVERS_RELEASE_TAG: &str = "drivers-20261228";
 /// SHA-256 of `virtio-win.iso` at [`DRIVERS_RELEASE_TAG`]. Verified
 /// 2026-12-31 against the release `virtio-win.iso.sha256` sidecar
 /// (identical bytes to the previous pack — tag-only bump).
-/// BUMP RULE: a new drivers tag means new bytes — update alongside the tag.
+/// BUMP RULE: a new drivers tag does not always mean new bytes: update
+/// this hash alongside the tag only if the sidecar-verified bytes changed
+/// (tag-only bumps keep the same hash).
 /// (The live sidecar is still fetched and must match this pin: a forged
 /// sidecar+ISO pair fails the pin check, closing the TOFU gap.)
 pub const VIRTIO_WIN_SHA256: &str =
