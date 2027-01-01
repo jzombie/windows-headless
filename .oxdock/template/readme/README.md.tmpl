@@ -18,7 +18,7 @@ Output: SSH shell running Windows 11.
 
 <sub>A [kNN classifier](./src/screen_knn.rs) labels each frame (installer progress, OOBE, firmware boot art, lock/idle, error states) with limited accuracy. It can misread. Motion sensing tracks aliveness on its own.</sub>
 
-Frames are captured headless by the installer itself, only during install. See [Where things live](#where-things-live).
+<sub>Frames are captured headless by the installer itself, only during install. See [Where things live](#where-things-live).</sub>
 
 **Contents**
 
