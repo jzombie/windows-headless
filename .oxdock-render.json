@@ -1,0 +1,15 @@
+{
+  "global_values": [
+    ".oxdock/template/_global/values.json"
+  ],
+  "scopes": [
+    ".oxdock"
+  ],
+  "generated": [],
+  "hooks": {
+    "pre": [
+      ".oxdock/hooks/pre-render.oxfile"
+    ],
+    "post": []
+  }
+}

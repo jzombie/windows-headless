@@ -1,0 +1,64 @@
+# Pre-render hook (.oxdock-render.json `hooks.pre`): regenerates the
+# generated inputs the README template consumes:
+#   1. `.oxdock/template/_global/values.json`: `version` from the
+#      `[package] version` in Cargo.toml, so a bump there is the only
+#      edit needed. Templates consume it as `{{ $global.version }}`
+#      (e.g. the alpha-safe `cargo install --locked
+#      windows-headless@{{ $global.version }}` line; an unversioned
+#      `cargo install windows-headless` never resolves a prerelease).
+#   2. `TESTED.md`: refreshed by running this crate's own `report`
+#      command against `tested-isos.jsonl` (install provenance appends
+#      that log; `report` renders it to the table it writes to
+#      TESTED.md). The generation logic stays app-owned; the hook
+#      only invokes it, so a plain `oxdock-render` run can never
+#      include a stale Tested table. The readme target declares
+#      TESTED.md as a fragment (pattern `TESTED.md`), so the render
+#      includes it as `{{ $files.local.TESTED }}`.
+#
+# Do not edit README.md by hand: edit
+# `.oxdock/template/readme/README.md.tmpl`, re-run
+# `oxdock-render --root .`, and commit the regenerated output.
+IMPORT [STD]
+# Only the non-seeded names: the engine already mirrors PATH, HOME,
+# USERPROFILE, TMPDIR, TEMP/TMP, APPDATA/LOCALAPPDATA, SystemRoot,
+# PATHEXT, etc. from the host at session start. The workspace root
+# is an io override the render host inserts; the rest are
+# cargo/rustup overrides step 2 needs.
+INHERIT_ENV [
+  OXDOCK_WORKSPACE_ROOT,
+  CARGO_HOME,
+  RUSTUP_HOME,
+  CARGO_TARGET_DIR,
+  RUSTUP_TOOLCHAIN
+]
+WORKSPACE LOCAL
+WORKDIR "{{ env:OXDOCK_WORKSPACE_ROOT }}"
+
+ECHO_STDERR "pre-render hook: deriving version from Cargo.toml"
+LET $manifest: MAP<ANY> = LOAD_TOML("Cargo.toml")
+LET $version: STRING = $manifest.package.version
+IF $version == "" {
+  FAIL "pre-render hook: [package] version in Cargo.toml is empty"
+}
+TYPE VERSION_VALUES = MAP<
+  version: STRING
+>
+LET $values: VERSION_VALUES = {
+  version: $version
+}
+LET $json: STRING = TO_JSON($values)
+WRITE ".oxdock/template/_global/values.json" $json
+ECHO_STDERR "pre-render hook: wrote .oxdock/template/_global/values.json"
+
+ECHO_STDERR "pre-render hook: refreshing TESTED.md (report)"
+RUN [
+  "cargo",
+  "run",
+  "--locked",
+  "--quiet",
+  "--",
+  "report",
+  "--tested-file",
+  "TESTED.md"
+]
+ECHO_STDERR "pre-render hook: TESTED.md refreshed"

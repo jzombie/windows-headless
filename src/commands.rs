@@ -15,6 +15,7 @@ use crate::qemu::{
     Display, HeadlessVmBuilder, PROVEN_SSH_HOST, PROVEN_SSH_PORT, PROVEN_VNC_PASSWORD,
     WindowsVersion, qmp_alive, vnc_url,
 };
+use crate::qmp::QmpEndpoint;
 use crate::storage::DiskManager;
 use crate::timeouts;
 use crate::unattend::{Architecture, VmConfig, auto_detect_platform};
@@ -838,6 +839,8 @@ pub async fn cmd_run(a: RunArgs) -> Result<()> {
     // Stall sensor + screen state, reunited per tick: serial-silent deaths
     // would otherwise poll SSH blindly.
     let mon = std::sync::Arc::new(mon);
+    // Sampling sessions go through the VM-owned QMP endpoint
+    // (`vm.qmp_endpoint()`: socket + session lock, builder-held).
     let mut activity = ActivityMonitor::new();
     let mut sampler = ScreenSampler::new(std::sync::Arc::clone(&mon), shots_dir.clone());
     // Reboot awareness below the screenshot layer: OVMF's per-boot handoff
@@ -857,8 +860,14 @@ pub async fn cmd_run(a: RunArgs) -> Result<()> {
             // neither is guessable from the timeout alone). Attach both
             // instead of dropping the frame on the floor.
             if let Err(e) = r {
-                let report =
-                    boot_failure_report(&mon, &vm.builder.serial_log, &shots_dir, &vnc).await;
+                let report = boot_failure_report(
+                    &mon,
+                    vm.qmp_endpoint(),
+                    &vm.builder.serial_log,
+                    &shots_dir,
+                    &vnc,
+                )
+                .await;
                 anyhow::bail!("{e:#}\n{report}");
             }
         }
@@ -877,7 +886,9 @@ pub async fn cmd_run(a: RunArgs) -> Result<()> {
                 }
                 boots_seen = boots;
                 // Sample first: the stall check below needs fresh counters.
-                activity.sample(&mon, Some(disk.as_path())).await;
+                activity
+                    .sample(&mon, vm.qmp_endpoint(), Some(disk.as_path()))
+                    .await;
                 // One sampler tick, then the reporter line. Save and
                 // classify gate inside; narration gates below.
                 sampler.poll(&profile).await;
@@ -918,8 +929,14 @@ pub async fn cmd_run(a: RunArgs) -> Result<()> {
             // line, VNC coordinates — so the failure reads without VNC.
             let cause =
                 cause.map_or_else(|e| format!("{e:#}"), |_| "guest failed to boot".to_string());
-            let report =
-                boot_failure_report(&mon, &vm.builder.serial_log, &shots_dir, &vnc).await;
+            let report = boot_failure_report(
+                &mon,
+                vm.qmp_endpoint(),
+                &vm.builder.serial_log,
+                &shots_dir,
+                &vnc,
+            )
+            .await;
             eprintln!("stopping dead guest...");
             vm.kill().await?;
             let _ = std::fs::remove_file(pidfile);
@@ -1206,6 +1223,9 @@ async fn snapshot_golden(img_bin: &Path, disk: &str) -> Result<()> {
 pub struct InstallSession {
     pub child: tokio::process::Child,
     pub mon: std::sync::Arc<crate::ipc::Monitor>,
+    /// This VM's QMP endpoint (socket + session lock; the sampler
+    /// task and foreground wait held clones of this same endpoint).
+    pub qmp: QmpEndpoint,
     pub vm_dir: PathBuf,
     pub screenshots: Option<tokio::task::JoinHandle<()>>,
     /// `qemu-img` binary used for this install (for the post-kill golden
@@ -1399,7 +1419,10 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
 
     let vm_dir = default_vm_dir()?;
     let mon_sock = vm_endpoint(&vm_dir, MON_SOCK_NAME);
-    let qmp_sock = vm_endpoint(&vm_dir, QMP_SOCK_NAME);
+    // One endpoint (socket + session lock) for this install's QMP:
+    // the sampler task, the foreground wait, and the returned
+    // session all hold clones of it.
+    let qmp = QmpEndpoint::new(vm_endpoint(&vm_dir, QMP_SOCK_NAME));
     let serial_log = vm_endpoint(&vm_dir, SERIAL_LOG_NAME);
     // Install into the same disk `run` boots by default, so plain `run`
     // starts what this installed (no --disk needed).
@@ -1530,7 +1553,7 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
     if !st.success() {
         anyhow::bail!("qemu-img create failed");
     }
-    for s in [&mon_sock, &qmp_sock] {
+    for s in [mon_sock.as_str(), qmp.socket()] {
         crate::ipc::stale_remove(s);
     }
     let out = std::fs::File::create(&run_log)?;
@@ -1556,7 +1579,7 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
         vars_fd: &vars_fd,
         serial_log: &serial_log,
         mon_sock: &mon_sock,
-        qmp_sock: &qmp_sock,
+        qmp_sock: qmp.socket(),
         usb_image: &usb_image,
         target: &target_s,
         arch,
@@ -1640,6 +1663,8 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
     // install argv above used — post any KVM→TCG fallback): an explicit
     // flag wins, else TCG earns 3x spacing on classification.
     let profile = SamplingProfile::resolve(p.screenshots_every_secs, p.classify_every_secs, accel);
+    // Every sampling QMP session of this install goes through clones
+    // of the one endpoint above (background sampler + foreground wait).
     let screenshots = if !profile.save_every.is_zero() || !profile.classify_every.is_zero() {
         let dir = screenshots_dir(&vm_dir);
         if !profile.save_every.is_zero() {
@@ -1659,6 +1684,7 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
             std::sync::Arc::clone(&mon),
             dir,
             vm_dir.join(crate::paths::DISK_IMAGE),
+            qmp.clone(),
             profile,
             "installer",
         )
@@ -1668,6 +1694,7 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
     let shots_dir = screenshots_dir(&vm_dir);
     let scope = GuestScope {
         mon: std::sync::Arc::clone(&mon),
+        qmp: qmp.clone(),
         shots_dir,
         serial_log: serial_log.clone(),
         vnc: p.display.is_vnc().then(|| url.clone()),
@@ -1695,6 +1722,7 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
                     // (banner timeout, fatal signature, stall watchdog).
                     let report = boot_failure_report(
                         &scope.mon,
+                        &scope.qmp,
                         &scope.serial_log,
                         &scope.shots_dir,
                         &scope.vnc,
@@ -1704,8 +1732,9 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
                 }
             };
             // Committed proof: one tested-isos.jsonl line from the image's
-            // sidecar, plus a README table refresh when the markers exist.
-            // Best-effort throughout — images built before sidecars existed
+            // sidecar, plus a TESTED.md refresh when present in this
+            // checkout (the rendered README includes that file).
+            // Best-effort throughout: images built before sidecars existed
             // still install fine, they just leave no record. (The probe
             // already authenticated as `p.username`, so the CLI value is
             // authoritative for the ready line.)
@@ -1714,11 +1743,19 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
                     match crate::provenance::TestRecord::append(prov, &banner) {
                         Ok(_) => {
                             use crate::provenance::TestRecord;
-                            let readme = PathBuf::from(README_FILE);
-                            if readme.is_file() {
+                            let tested_file = PathBuf::from(TESTED_FILE);
+                            if tested_file.is_file() {
                                 let log = PathBuf::from(TestRecord::LOG);
-                                if let Err(e) = cmd_report(ReportArgs { log, readme: Some(readme) }) {
-                                    eprintln!("warning: README table refresh failed: {e:#}");
+                                match cmd_report(ReportArgs {
+                                    log,
+                                    tested_file: Some(tested_file),
+                                }) {
+                                    Ok(()) => eprintln!(
+                                        "note: run `oxdock-render --root .` to refresh README.md"
+                                    ),
+                                    Err(e) => {
+                                        eprintln!("warning: TESTED.md refresh failed: {e:#}")
+                                    }
                                 }
                             }
                         }
@@ -1746,6 +1783,7 @@ async fn install_to_ready(p: InstallParams) -> Result<InstallSession> {
     Ok(InstallSession {
         child,
         mon,
+        qmp: qmp.clone(),
         vm_dir,
         screenshots,
         img_bin,
@@ -1800,7 +1838,7 @@ pub async fn cmd_snapshot(
             let _ = std::fs::remove_file(p);
         }
         let qmp_sock = crate::ipc::vm_endpoint(&vm_dir, crate::ipc::QMP_SOCK_NAME);
-        let mut qmp = crate::qmp::QmpClient::connect(&qmp_sock).await?;
+        let mut qmp = QmpEndpoint::new(qmp_sock).connect().await?;
         eprintln!("pivoting live overlay (freezing base) ...");
         qmp.live_overlay("tgt", &overlay.to_string_lossy())
             .await
@@ -1937,18 +1975,16 @@ pub async fn cmd_install(p: InstallParams, shell: bool) -> Result<()> {
 
 pub struct ReportArgs {
     pub log: PathBuf,
-    /// README to splice the table into (between TESTED markers). If absent,
-    /// the table prints to stdout for manual pasting.
-    pub readme: Option<PathBuf>,
+    /// File to write the table to (`TESTED.md` in a checkout; the
+    /// rendered README includes that file as a fragment,
+    /// `{{ $files.local.TESTED }}`). If absent, prints to stdout.
+    pub tested_file: Option<PathBuf>,
 }
 
-/// README filename refreshed automatically by `install` (repo root,
-/// current dir at runtime). Marker-gated: absent markers mean warn, never
-/// blind rewrite.
-pub const README_FILE: &str = "README.md";
-
-const REPORT_BEGIN: &str = "<!-- TESTED-BEGIN -->";
-const REPORT_END: &str = "<!-- TESTED-END -->";
+/// Tested-table filename refreshed automatically by `install` (repo
+/// root, current dir at runtime). Presence-gated: outside a checkout
+/// there is nothing to refresh and no stray file is created.
+pub const TESTED_FILE: &str = "TESTED.md";
 
 fn epoch_to_date(epoch: u64) -> String {
     // No chrono dep: days since epoch → approximate YYYY-MM-DD via a tiny
@@ -2084,19 +2120,23 @@ pub fn cmd_classify(png: &std::path::Path) -> Result<()> {
 
 pub fn cmd_report(a: ReportArgs) -> Result<()> {
     let table = render_report(&a.log)?;
-    match a.readme {
+    match a.tested_file {
         None => print!("{table}"),
-        Some(readme) => {
-            let text = std::fs::read_to_string(&readme)?;
-            let (head, rest) = text
-                .split_once(REPORT_BEGIN)
-                .with_context(|| format!("{} has no {REPORT_BEGIN} marker", readme.display()))?;
-            let (_, tail) = rest
-                .split_once(REPORT_END)
-                .with_context(|| format!("{} has no {REPORT_END} marker", readme.display()))?;
-            let updated = format!("{head}{REPORT_BEGIN}\n{table}{REPORT_END}{tail}");
-            std::fs::write(&readme, updated)?;
-            eprintln!("updated {}", readme.display());
+        Some(tested_file) => {
+            // Overwrite guard: only an empty file or an existing Tested
+            // table may be replaced. Anything else (README.md from the
+            // old --readme habit, any other doc) bails untouched.
+            if tested_file.exists() {
+                let existing = std::fs::read_to_string(&tested_file)?;
+                if !existing.is_empty() && !existing.starts_with("| Date |") {
+                    anyhow::bail!(
+                        "refusing to overwrite {}: existing content is not a Tested table",
+                        tested_file.display()
+                    );
+                }
+            }
+            std::fs::write(&tested_file, table)?;
+            eprintln!("updated {}", tested_file.display());
         }
     }
     Ok(())
@@ -2211,7 +2251,6 @@ pub async fn cmd_overlay(
 }
 
 pub async fn cmd_stop(vm_dir: Option<PathBuf>, qmp_sock: Option<String>) -> Result<()> {
-    use crate::qmp::QmpClient;
     let vm_dir = match vm_dir {
         Some(d) => d,
         None => default_vm_dir()?,
@@ -2238,7 +2277,7 @@ pub async fn cmd_stop(vm_dir: Option<PathBuf>, qmp_sock: Option<String>) -> Resu
         }
         return Ok(());
     }
-    let mut qmp = QmpClient::connect(&qmp_sock).await?;
+    let mut qmp = QmpEndpoint::new(qmp_sock.clone()).connect().await?;
     qmp.quit().await?;
     // Drop the session before probing: single-client transports refuse a
     // probe while our own session is open (false "dead").
@@ -2717,6 +2756,9 @@ struct ActivityMonitor {
     disk_last: u64,
     disk_last_change: std::time::Instant,
     last_sample: Option<std::time::Instant>,
+    /// QMP was unreachable at the last sample (fallback warning latched
+    /// until a QMP query succeeds again — log on transition only).
+    qmp_down: bool,
     /// I/O bytes/s, exponential average over [`Self::EMA_WINDOW_SECS`].
     pub(crate) io_ema_bps: f64,
     /// Disk-growth bytes/s, same window.
@@ -2737,12 +2779,18 @@ impl ActivityMonitor {
             disk_last: 0,
             disk_last_change: now,
             last_sample: None,
+            qmp_down: false,
             io_ema_bps: 0.0,
             growth_ema_bps: 0.0,
         }
     }
 
-    /// Sum all `rd_bytes`/`wr_bytes` in HMP `info blockstats` output.
+    /// Sum all read/write bytes in HMP `info blockstats` output.
+    /// QEMU ≤ 11.1 prints `rd_bytes=N wr_bytes=N` per device; 11.2
+    /// replaced that with per-device `Read:`/`Write:` rows (first
+    /// column = bytes). Parse either, old format winning if both
+    /// appear so a transitional build cannot double-count. 11.2 rows
+    /// require their `bytes … operations …` header (see below).
     /// Best-effort parse (unparseable → None, never fail the wait on it).
     fn parse_total(text: &str) -> Option<u64> {
         let mut total = 0u64;
@@ -2754,6 +2802,53 @@ impl ActivityMonitor {
                     total = total.saturating_add(n);
                     found = true;
                 }
+            }
+        }
+        if found {
+            return Some(total);
+        }
+        // 11.2 rows are only trusted under their table header
+        // ("bytes operations ..."), reset by each device header line:
+        // without the header there is no proof the first whitespace
+        // token is the bytes column and not operations (the Flush:
+        // row already omits bytes entirely and is excluded by label).
+        // The header's column count is also enforced per row: a row
+        // missing its bytes column (3 tokens after the label instead
+        // of 4) would otherwise parse `operations` as `bytes`, which
+        // `split_whitespace` silently allows. `idle_time_ns=` is
+        // conditional in QEMU's printer, so the header additionally
+        // resets on blank lines and on any non-Read:/Write:/Flush:
+        // line containing a ':' (the next device's header shape).
+        let mut header_cols = 0usize;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("bytes") && trimmed.contains("operations") {
+                header_cols = trimmed.split_whitespace().count();
+                continue;
+            }
+            let is_row = trimmed.starts_with("Read:")
+                || trimmed.starts_with("Write:")
+                || trimmed.starts_with("Flush:");
+            if trimmed.is_empty()
+                || trimmed.contains("idle_time_ns=")
+                || (!is_row && trimmed.contains(':'))
+            {
+                header_cols = 0;
+                continue;
+            }
+            if header_cols == 0 {
+                continue;
+            }
+            let rest = trimmed
+                .strip_prefix("Read:")
+                .or_else(|| trimmed.strip_prefix("Write:"));
+            if let Some(rest) = rest
+                && rest.split_whitespace().count() >= header_cols
+                && let Some(first) = rest.split_whitespace().next()
+                && let Ok(n) = first.parse::<u64>()
+            {
+                total = total.saturating_add(n);
+                found = true;
             }
         }
         found.then_some(total)
@@ -2769,19 +2864,85 @@ impl ActivityMonitor {
         prev + alpha * (inst - prev)
     }
 
+    /// Bounds one sampling QMP query (lock wait + connect + query).
+    /// A wedged QMP must not eat the tick: at 5s+ every sampling tick
+    /// stalled before the HMP fallback even ran.
+    const QMP_SAMPLE_TIMEOUT: Duration = Duration::from_secs(2);
+    /// Tighter bound on the failure-evidence path: the guest may
+    /// already be dead, and the report must not hang before the kill.
+    const QMP_REPORT_TIMEOUT: Duration = Duration::from_secs(1);
+
+    /// One QMP blockstats query on a fresh session via the endpoint
+    /// (connect, query, drop — the one-session contract in
+    /// `crate::qmp`): the endpoint's lock serializes sessions
+    /// (QEMU's QMP socket serves one client at a time; the install
+    /// path's sampler task and foreground wait share one endpoint),
+    /// and `timeout` bounds lock wait + connect + query, so
+    /// contention degrades to the HMP fallback instead of queueing.
+    /// `None` on any failure; the caller falls back to the HMP parse.
+    async fn qmp_total(endpoint: &QmpEndpoint, timeout: Duration) -> Option<u64> {
+        // One timeout around lock wait + connect + RPC: bounding only
+        // the connect would let a wedged query hold the endpoint lock
+        // forever and starve every later caller. On expiry the future
+        // (and its session/guard) is dropped, releasing the lock.
+        let fut = async {
+            let mut session = endpoint.connect().await.ok()?;
+            session.query_blockstats_total().await.ok()
+        };
+        tokio::time::timeout(timeout, fut).await.ok().flatten()
+    }
+
     /// Feed one tick: monitor counters plus host-side disk size. Every
     /// part best-effort — an unreachable monitor or stat failure skips
     /// that signal, never the wait. `None` disk skips growth tracking
     /// (blockstats still feed the stall watchdog).
-    async fn sample(&mut self, mon: &crate::ipc::Monitor, disk: Option<&Path>) {
+    ///
+    /// Counters come from QMP `query-blockstats` first (structured,
+    /// stable across QEMU versions) with the HMP text parse as
+    /// fallback for endpoints where QMP is unreachable. The sample
+    /// timestamp is taken *after* the fetch completes: the counters
+    /// are a snapshot at fetch-completion time, and stamping before
+    /// the await would exclude IPC stalls from this tick's `dt` and
+    /// dump them into the next tick's, skewing the EWMA rates.
+    async fn sample(&mut self, mon: &crate::ipc::Monitor, qmp: &QmpEndpoint, disk: Option<&Path>) {
+        self.sample_with_timeout(mon, qmp, disk, Self::QMP_SAMPLE_TIMEOUT)
+            .await;
+    }
+
+    async fn sample_with_timeout(
+        &mut self,
+        mon: &crate::ipc::Monitor,
+        qmp: &QmpEndpoint,
+        disk: Option<&Path>,
+        qmp_timeout: Duration,
+    ) {
+        let mut total_opt = Self::qmp_total(qmp, qmp_timeout).await;
+        if total_opt.is_none() {
+            if !self.qmp_down {
+                self.qmp_down = true;
+                tracing::warn!(
+                    "QMP blockstats unavailable on {}; falling back to HMP info blockstats",
+                    qmp.socket()
+                );
+            }
+            let text = mon.command("info blockstats").await.unwrap_or_default();
+            total_opt = Self::parse_total(&text);
+        } else if self.qmp_down {
+            self.qmp_down = false;
+            tracing::debug!("QMP blockstats recovered on {}", qmp.socket());
+        }
+        // Disk size is part of the same snapshot: read it before the
+        // timestamp so `dt` spans fetch-completion to fetch-completion.
+        let disk_size = disk
+            .and_then(|d| std::fs::metadata(d).ok())
+            .map(|m| m.len());
         let now = std::time::Instant::now();
         let dt = self
             .last_sample
             .map(|t| now.duration_since(t).as_secs_f64())
             .unwrap_or(0.0);
         self.last_sample = Some(now);
-        let text = mon.command("info blockstats").await.unwrap_or_default();
-        if let Some(total) = Self::parse_total(&text) {
+        if let Some(total) = total_opt {
             // Unconditional on movement: a flat interval feeds inst 0.0 so
             // the average decays toward zero instead of freezing at its
             // last active rate for hours on an idle guest.
@@ -2795,9 +2956,7 @@ impl ActivityMonitor {
                 self.warned = false;
             }
         }
-        if let Some(disk) = disk
-            && let Ok(size) = std::fs::metadata(disk).map(|m| m.len())
-        {
+        if let Some(size) = disk_size {
             if self.disk_start.is_none() {
                 // First sample arms the baseline without tripping motion:
                 // a pre-existing disk is not growth.
@@ -2953,9 +3112,13 @@ fn format_failure_report(
 /// the live monitor (the serial is silent through a Windows boot, so the
 /// screen is the primary witness), the last meaningful serial line, one
 /// activity sample, and the caller's VNC coordinates. Every part is
-/// best-effort — a missing piece is stated, never invented.
+/// best-effort — a missing piece is stated, never invented. The
+/// sample uses the tighter [`ActivityMonitor::QMP_REPORT_TIMEOUT`]:
+/// the guest may already be dead, and evidence gathering must not
+/// hang in front of the caller's kill.
 async fn boot_failure_report(
     mon: &crate::ipc::Monitor,
+    qmp: &QmpEndpoint,
     serial_log: &str,
     shots_dir: &Path,
     vnc: &Option<String>,
@@ -2966,7 +3129,14 @@ async fn boot_failure_report(
     let serial = last_serial_line(serial_log);
     let mut activity_mon = ActivityMonitor::new();
     let disk = shots_dir.parent().map(|d| d.join(crate::paths::DISK_IMAGE));
-    activity_mon.sample(mon, disk.as_deref()).await;
+    activity_mon
+        .sample_with_timeout(
+            mon,
+            qmp,
+            disk.as_deref(),
+            ActivityMonitor::QMP_REPORT_TIMEOUT,
+        )
+        .await;
     let activity = Some((activity_mon.idle_secs(), activity_mon.growth_since_start()));
     format_failure_report(frame, &serial, boot_count(serial_log), activity, vnc)
 }
@@ -2978,6 +3148,7 @@ fn spawn_sampler(
     mon: std::sync::Arc<crate::ipc::Monitor>,
     screenshots_dir: PathBuf,
     disk: PathBuf,
+    qmp: QmpEndpoint,
     profile: SamplingProfile,
     label: &'static str,
 ) -> Option<tokio::task::JoinHandle<()>> {
@@ -2995,7 +3166,9 @@ fn spawn_sampler(
         ticker.tick().await; // skip the immediate tick
         loop {
             ticker.tick().await;
-            activity.sample(&sampler.mon, Some(disk.as_path())).await;
+            activity
+                .sample(&sampler.mon, &qmp, Some(disk.as_path()))
+                .await;
             sampler.poll(&profile).await;
             // Stall check after the fresh classification: frozen I/O
             // during valid progress is a slow host, never a stuck guest.
@@ -3142,6 +3315,9 @@ async fn banner_once(port: u16) -> Option<String> {
 #[derive(Clone)]
 struct GuestScope {
     mon: std::sync::Arc<crate::ipc::Monitor>,
+    /// This VM's QMP endpoint (socket + session lock), shared with
+    /// the background sampler task.
+    qmp: QmpEndpoint,
     shots_dir: PathBuf,
     serial_log: String,
     vnc: Option<String>,
@@ -3224,7 +3400,9 @@ async fn wait_install_ready(
         // state down here (SSH probing, not frame watching), so take the
         // strict path — same as a boot that never rendered. Warn-only:
         // nothing but the operator halts an install.
-        activity.sample(&scope.mon, disk.as_deref()).await;
+        activity
+            .sample(&scope.mon, &scope.qmp, disk.as_deref())
+            .await;
         activity.check_stall(None, false)?;
         tokio::time::sleep(timeouts::SSH_POLL_INTERVAL).await;
     };
@@ -3538,12 +3716,86 @@ mod tests {
 
     #[test]
     fn blockstats_parse_totals() {
+        // QEMU <= 11.1 layout.
         let sample = "drive-tgt: rd_bytes=1048576 wr_bytes=524288 rd_operations=12\n\
                       drive-usb: rd_bytes=100 wr_bytes=0\n";
         assert_eq!(
             ActivityMonitor::parse_total(sample),
             Some(1048576 + 524288 + 100)
         );
+        // QEMU 11.2 layout (captured verbatim from the 11.2.0 binary,
+        // counters wound up): bytes is the first column of each
+        // Read:/Write: row, summed over devices.
+        let sample12 = "pflash0: idle_time_ns=0\n\
+                        \x20                         bytes       operations            total_time_ns     merged\n\
+                        Read:                   1048576                12                        0          0\n\
+                        Write:                   524288                 3                        0          0\n\
+                        Flush:                                         0                        0\n\
+                        \n\
+                        hd0: idle_time_ns=100\n\
+                        \x20                         bytes       operations            total_time_ns     merged\n\
+                        Read:                       100                1                        0          0\n\
+                        Write:                        0                0                        0          0\n\
+                        Flush:                                         0                        0\n";
+        assert_eq!(
+            ActivityMonitor::parse_total(sample12),
+            Some(1048576 + 524288 + 100)
+        );
+        // All-zero counters are a successful parse (Some(0)), unlike
+        // unparseable output: idle timing must be able to tell them apart.
+        let zeros12 = "hd0: idle_time_ns=0\n\
+                       \x20                         bytes       operations            total_time_ns     merged\n\
+                       Read:                         0                0                        0          0\n\
+                       Write:                        0                0                        0          0\n\
+                       Flush:                                         0                        0\n";
+        assert_eq!(ActivityMonitor::parse_total(zeros12), Some(0));
+        // Mixed capture (transitional build printing both layouts):
+        // old-format precedence, no double-counting.
+        let mixed = format!("{sample}{sample12}");
+        assert_eq!(
+            ActivityMonitor::parse_total(&mixed),
+            Some(1048576 + 524288 + 100)
+        );
+        // Malformed 11.2 rows (non-numeric / empty bytes) never count.
+        let malformed = "hd0: idle_time_ns=0\n\
+                         \x20                         bytes       operations            total_time_ns     merged\n\
+                         Read: N/A                0                        0          0\n\
+                         Write:\n\
+                         Flush:                                         0                        0\n";
+        assert_eq!(ActivityMonitor::parse_total(malformed), None);
+        // Rows without their bytes/operations header are not trusted:
+        // the first token cannot be proven to be the bytes column.
+        let no_header = "Read: 123456                1                        0          0\n\
+                         Write: 654321                1                        0          0\n";
+        assert_eq!(ActivityMonitor::parse_total(no_header), None);
+        // CRLF monitor line endings parse like LF.
+        assert_eq!(
+            ActivityMonitor::parse_total(&sample12.replace('\n', "\r\n")),
+            Some(1048576 + 524288 + 100)
+        );
+        // Row missing its bytes column (3 tokens after the label,
+        // header says 4): `operations` must not be read as bytes.
+        let missing_bytes = "hd0: idle_time_ns=0\n\
+                             \x20                         bytes       operations            total_time_ns     merged\n\
+                             Read:                    12                        0          0\n\
+                             Write:                    3                        0          0\n";
+        assert_eq!(ActivityMonitor::parse_total(missing_bytes), None);
+        // One valid row + one column-shifted row: only the valid counts.
+        let one_valid = "hd0: idle_time_ns=0\n\
+                         \x20                         bytes       operations            total_time_ns     merged\n\
+                         Read:                   100                        1          0          0\n\
+                         Write:                     3                        0          0\n";
+        assert_eq!(ActivityMonitor::parse_total(one_valid), Some(100));
+        // Device header without `idle_time_ns=` still resets the
+        // header: rows after it (no fresh header) must not count.
+        let no_idle_second = "hd0: idle_time_ns=0\n\
+                              \x20                         bytes       operations            total_time_ns     merged\n\
+                              Read:                   100                        1          0          0\n\
+                              Write:                    0                        0          0          0\n\
+                              hd1:\n\
+                              Read:                   999                        1          0          0\n\
+                              Write:                  999                        1          0          0\n";
+        assert_eq!(ActivityMonitor::parse_total(no_idle_second), Some(100));
         assert_eq!(ActivityMonitor::parse_total(""), None);
     }
 
@@ -3559,6 +3811,7 @@ mod tests {
             disk_last: 150,
             disk_last_change: now - Duration::from_secs(61),
             last_sample: Some(now),
+            qmp_down: false,
             io_ema_bps: 0.0,
             growth_ema_bps: 0.0,
         };
@@ -3588,6 +3841,7 @@ mod tests {
             disk_last: 100,
             disk_last_change: std::time::Instant::now() - Duration::from_secs(10_000),
             last_sample: None,
+            qmp_down: false,
             io_ema_bps: 0.0,
             growth_ema_bps: 0.0,
         };
@@ -3714,6 +3968,59 @@ mod tests {
         // No virtio hash in the fixture → falls back to the ISO name.
         assert!(table.contains("virtio-win.iso"), "{table}");
         assert_eq!(epoch_to_date(1_758_600_000), "2025-09-23");
+    }
+
+    #[test]
+    fn cmd_report_guard_protects_non_table_files() {
+        // Empty log renders a header-only table: enough to exercise writes.
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("tested-isos.jsonl");
+        std::fs::write(&log, "").unwrap();
+        let expected = render_report(&log).unwrap();
+        assert!(expected.starts_with("| Date |"));
+
+        // Missing target: created with the table.
+        let created = dir.path().join("created.md");
+        cmd_report(ReportArgs {
+            log: log.clone(),
+            tested_file: Some(created.clone()),
+        })
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&created).unwrap(), expected);
+
+        // Empty existing file: overwritten.
+        let empty = dir.path().join("empty.md");
+        std::fs::write(&empty, "").unwrap();
+        cmd_report(ReportArgs {
+            log: log.clone(),
+            tested_file: Some(empty.clone()),
+        })
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&empty).unwrap(), expected);
+
+        // Existing stale table: overwritten.
+        let stale = dir.path().join("stale.md");
+        std::fs::write(&stale, "| Date | stale\n").unwrap();
+        cmd_report(ReportArgs {
+            log: log.clone(),
+            tested_file: Some(stale.clone()),
+        })
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&stale).unwrap(), expected);
+
+        // Non-table existing file: refused, contents untouched.
+        let doc = dir.path().join("README.md");
+        std::fs::write(&doc, "# windows-headless\n").unwrap();
+        let err = cmd_report(ReportArgs {
+            log,
+            tested_file: Some(doc.clone()),
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("refusing to overwrite"), "{err:#}");
+        assert_eq!(
+            std::fs::read_to_string(&doc).unwrap(),
+            "# windows-headless\n"
+        );
     }
 
     // --- boot failure screen classification -------------------------------

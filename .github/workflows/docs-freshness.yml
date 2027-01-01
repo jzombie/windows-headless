@@ -1,0 +1,53 @@
+# README.md is rendered by oxdock-render from
+# .oxdock/template/readme/README.md.tmpl. Its pre-render hook
+# (.oxdock/hooks/pre-render.oxfile) derives the crate version from
+# Cargo.toml and refreshes TESTED.md by running the app's `report`
+# command against tested-isos.jsonl (the same write install
+# provenance performs); the render then includes TESTED.md as a
+# fragment. This job verifies both freshness links end to end: a
+# stale TESTED.md or README.md fails the drift check below. Bump
+# the renderer pin in .github/actions/setup-oxdock-render (shared
+# with canary.yml) together with local `oxdock-render` upgrades.
+name: docs-freshness
+
+on:
+  push:
+    branches: [main, pre-release]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs-freshness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-docs-render-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-docs-render-
+      # Precompiled oxdock-render via the shared local setup action
+      # (pin lives there, shared with canary.yml). The binary is
+      # invoked directly below; it is not a Cargo dependency.
+      - uses: ./.github/actions/setup-oxdock-render
+      - name: Regenerate rendered docs
+        run: oxdock-render --root .
+      - name: Fail if committed generated files are stale
+        run: |
+          git diff --exit-code
+          test -z "$(git status --porcelain)"

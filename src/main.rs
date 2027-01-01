@@ -19,7 +19,11 @@ use windows_headless::{
 };
 
 #[derive(Parser)]
-#[command(name = "windows-headless", version)]
+#[command(
+    version,
+    about,
+    help_template = "{bin} {version}\n{about-with-newline}\n{usage-heading} {usage}\n\nCommands:\n{subcommands}\nOptions:\n{options}"
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -28,7 +32,8 @@ struct Cli {
 // VM lifecycle: boot, install, stop, snapshot, guest ops.
 #[derive(Subcommand)]
 enum VmCmd {
-    /// Run: boot the disk, attach if live, install first if missing.
+    /// Boot the VM and connect to its SSH shell (installs first if missing)
+    ///
     /// Boots `<vm-dir>/disk.qcow2` (or --disk); attaches to the shell when
     /// already running; installs when the disk is absent (needs cached
     /// media or --win-iso). Never rebuilds: to reinstall a live disk,
@@ -183,9 +188,11 @@ enum VmCmd {
         #[arg(long)]
         qmp_sock: Option<String>,
     },
-    /// Snapshot the running guest as the new golden state (`docker
-    /// commit`): proves the shell, stops QEMU, snapshots the disk. Boot
-    /// the guest with `run` first; boot again afterward to resume it.
+    /// Save the running guest as the new golden snapshot
+    ///
+    /// The `docker commit` equivalent: proves the shell, stops QEMU,
+    /// snapshots the disk. Boot the guest with `run` first; boot again
+    /// afterward to resume it.
     Snapshot {
         /// VM dir holding the disk (default: project cache `vms/win11`).
         #[arg(long)]
@@ -295,23 +302,24 @@ enum ToolingCmd {
         #[arg(long)]
         qemu_dir: Option<PathBuf>,
     },
-    /// Score one PNG through the screen classifier (top-1 + gap + top-3
-    /// matches, naming the exemplar). OOD triage: no fixture dir, no
-    /// snapshot, nothing blessed.
+    /// Score a PNG with the screen classifier
+    ///
+    /// Shows top-1 + gap + top-3 matches, naming the exemplar. OOD triage:
+    /// no fixture dir, no snapshot, nothing blessed.
     Classify {
         /// PNG frame to score.
         png: PathBuf,
     },
-    /// Render `tested-isos.jsonl` as a markdown table (stdout, or spliced
-    /// into a README between `<!-- TESTED-BEGIN/END -->` markers).
+    /// Render `tested-isos.jsonl` as a markdown table (stdout, or
+    /// written to `TESTED.md`, which the rendered README includes).
     #[command(hide = true)]
     Report {
         /// Log path (default: `./tested-isos.jsonl`).
         #[arg(long, default_value = windows_headless::provenance::TestRecord::LOG)]
         log: PathBuf,
-        /// README to update in place (absent: print table to stdout).
+        /// File to write the table to (absent: print table to stdout).
         #[arg(long)]
-        readme: Option<PathBuf>,
+        tested_file: Option<PathBuf>,
     },
 }
 
@@ -333,12 +341,14 @@ enum ProvisionCmd {
         #[arg(long)]
         arch: Option<Architecture>,
     },
-    /// Build the USB installer image: `setup` (fetch deps) + `build-media`,
-    /// then install to a disk with proven defaults, settle, and snapshot the
-    /// golden landed state. One command from ISO to snapshot, unattended to
-    /// completion (CI takes its first snapshot exactly this way); `run`
-    /// connects afterward. Only `--win-iso` is required. Sizing stays
-    /// default here (prove it stock first); `install` takes the flags.
+    /// Install Windows from an ISO to a golden snapshot (one command)
+    ///
+    /// Builds the USB installer image (`setup` fetch deps + `build-media`),
+    /// then installs to a disk with proven defaults, settles, and snapshots
+    /// the golden landed state, unattended to completion (CI takes its
+    /// first snapshot exactly this way); `run` connects afterward. Only
+    /// `--win-iso` is required. Sizing stays default here (prove it stock
+    /// first); `install` takes the flags.
     Build {
         /// Windows ISO path.
         #[arg(long)]
@@ -686,7 +696,9 @@ async fn async_main() -> Result<()> {
             })
             .await
         }
-        Cmd::Tooling(ToolingCmd::Report { log, readme }) => cmd_report(ReportArgs { log, readme }),
+        Cmd::Tooling(ToolingCmd::Report { log, tested_file }) => {
+            cmd_report(ReportArgs { log, tested_file })
+        }
         #[cfg(feature = "downloader")]
         Cmd::Provision(ProvisionCmd::Setup {
             virtio_iso_url,

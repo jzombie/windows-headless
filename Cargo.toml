@@ -2,9 +2,9 @@
 [package]
 name = "windows-headless"
 authors = ["Jeremy Harris <jeremy.harris@zenosmosis.com>"]
-version = "0.3.10-alpha"
+version = "0.4.0-alpha"
 edition = "2024"
-description = "Provision an SSH-ready headless Windows 11 VM from a retail installer ISO in one command. Unattended setup, portable QEMU, no Docker."
+description = "A real Windows 11 command line on Apple Silicon or Linux: unattended install from a Windows 11 ISO, then scriptable over SSH."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/jzombie/windows-headless"
 categories = ["virtualization", "command-line-utilities"]
@@ -27,9 +27,9 @@ interprocess = { version = "2.4.4", features = ["tokio"] }
 isomage = "2.1"
 liblzma = "0.4"
 png = "0.18"
-quick-xml = "0.42"
+quick-xml = "0.43"
 reqwest = { version = "0.13.5", features = ["rustls", "stream", "json"] }
-russh = "0.66"
+russh = "0.67"
 schema-seal = "0.5.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.151"
@@ -54,7 +54,7 @@ release_publish_crates_io = true
 release_github_release = true
 release_installer_variant = "generic"
 release_notes_addendum = """
-> [!NOTE]
+> [!WARNING]
 > Windows *host* installs are unproven. Please see the [tested](https://github.com/jzombie/windows-headless#tested) section of the README.
 >
 > `cargo install` and the install scripts use different locations: neither upgrades the other.
@@ -65,6 +65,7 @@ staging_branch = "pre-release"
 target_branch = "main"
 required_checks = [
     "verify",
+    "docs-freshness",
     "udeps",
     "lint (linux tools)",
     "lint (miri cfg)",
