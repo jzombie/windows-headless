@@ -56,8 +56,6 @@ irm https://github.com/jzombie/windows-headless/releases/latest/download/install
 
 > [!NOTE]
 > Windows *host* installs are unproven. Please see the [tested](#tested) section of the README.
->
-> `cargo install` and the install scripts use different locations: neither upgrades the other.
 
 <details>
 <summary><strong>Building from source / Cargo install (needs Rust 1.85+)</strong></summary>
@@ -68,6 +66,8 @@ registry:
 ```sh
 cargo install --locked windows-headless@{{ $global.version }}
 ```
+
+`cargo install` and the install scripts use different locations: neither upgrades the other.
 
 or clone the repo and use `cargo run --release --` in place of
 `windows-headless` in the commands below:
